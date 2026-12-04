@@ -19,7 +19,7 @@ from .calendar_agenda import AgendaAuthorizationError, list_agenda
 from .assistant import GeminiUnavailableError, generate_natural_response
 from .db import connect, initialize_database
 from .features.conflict_management import identify_conflicts
-from .features.intent_detection import detect_intent
+from .features.chat_engine import ChatError, append_message, chat_turn, load_session, save_session, session_messages
 from .google_integration import (
     GoogleReauthorizationRequired,
     begin_oauth,
@@ -33,6 +33,9 @@ from .google_integration import (
     update_calendar_event,
 )
 from .models import MeetingRecord, TaskDeadlineRecord
+from .calendar_sync import reconcile_calendar
+from .origin import record_origin
+from .participants import valid_email
 
 app = FastAPI(
     title="EunomIA Assistant API",
@@ -58,8 +61,9 @@ class GoogleSyncRequest(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(min_length=1)
-    history: list[str] = Field(default_factory=list, max_length=10)
+    message: str = Field(min_length=1, max_length=4000)
+    session_id: str | None = None
+    history: list[str] = Field(default_factory=list, max_length=10)  # legado; a memória fica no servidor
 
 
 class EventConfirmationRequest(BaseModel):
@@ -69,10 +73,14 @@ class EventConfirmationRequest(BaseModel):
     starts_at: datetime
     ends_at: datetime
     location: str = ""
+    participants: list[str] = Field(default_factory=list)
 
 
 class EventReviewRequest(BaseModel):
     status: Literal["pending", "rejected", "confirmed", "cancelled"] | None = None
+    # EV-03: convidados revisados no modal e conta onde o evento será criado.
+    attendees: list[str] | None = None
+    calendar_account: str | None = None
     title: str | None = None
     description: str | None = None
     starts_at: datetime | None = None
@@ -114,6 +122,7 @@ def _task_response(row) -> dict:
     if result.get("pending_action") == "update":
         result.update(payload)
     result["inferred_fields"] = json.loads(result.get("inferred_fields") or "[]")
+    result["has_origin"] = result.get("source") == "email"
     return result
 
 
@@ -127,6 +136,36 @@ def _audit_decision(connection, record_type: str, record_id: str, action: str,
         (record_type, record_id, action, previous_status, new_status,
          datetime.now(ZoneInfo("America/Fortaleza")).isoformat()),
     )
+
+
+def _target_account(requested: str | None, inbox_email: str, connected: list[str]) -> str | None:
+    """Conta onde a reunião será criada: a escolhida, ou a caixa de origem, ou a primeira conectada."""
+    by_key = {email.casefold(): email for email in connected}
+    if requested:
+        if requested.casefold() not in by_key:
+            raise HTTPException(status_code=409, detail="A conta escolhida não está mais conectada. Atualize o painel.")
+        return by_key[requested.casefold()]
+    for inbox in filter(None, (item.strip() for item in (inbox_email or "").split(","))):
+        if inbox.casefold() in by_key:
+            return by_key[inbox.casefold()]
+    return connected[0] if connected else None
+
+
+def _clean_attendees(values: list[str], organizer: str | None) -> list[str]:
+    cleaned = []
+    for value in values:
+        email = str(value or "").strip().casefold()
+        if not email:
+            continue
+        if not valid_email(email):
+            raise HTTPException(status_code=422, detail=f"E-mail de convidado inválido: {value}")
+        if organizer and email == organizer.casefold():
+            continue
+        if email not in cleaned:
+            cleaned.append(email)
+    if len(cleaned) > 100:
+        raise HTTPException(status_code=422, detail="Informe no máximo 100 convidados.")
+    return cleaned
 
 
 @app.on_event("startup")
@@ -184,6 +223,7 @@ def task_history():
                     if key != "provider_id"
                 },
                 "google_tasks_synced": bool(row["provider_id"]),
+                "has_origin": row["source"] == "email",
                 "inferred_fields": json.loads(row["inferred_fields"] or "[]"),
             }
             for row in rows
@@ -201,7 +241,8 @@ def events():
                    sender, status, source, provider_id, inferred_fields,
                    inbox_email,
                    pending_action, pending_payload, previous_status, all_day,
-                   participants_json, duplicate_candidates_json, review_only
+                   participants_json, duplicate_candidates_json, review_only,
+                   attendees_json, participant_candidates_json, calendar_account, source_ref
             FROM events
             WHERE user_id = 'demo'
             ORDER BY starts_at
@@ -229,6 +270,10 @@ def events():
             duplicate_candidates=json.loads((json.loads(row["pending_payload"]).get("duplicate_candidates_json", row["duplicate_candidates_json"]) if row["pending_action"] == "update" else row["duplicate_candidates_json"]) or "[]"),
             review_only=bool(json.loads(row["pending_payload"]).get("review_only", row["review_only"]) if row["pending_action"] == "update" else row["review_only"]),
             inferred_fields=json.loads(row["inferred_fields"] or "[]"),
+            attendees=json.loads(row["attendees_json"] or "[]"),
+            participant_candidates=json.loads(row["participant_candidates_json"] or "[]"),
+            calendar_account=row["calendar_account"] or "",
+            has_origin=row["source"] == "email" and bool(row["source_ref"]),
         )
         for row in rows
     ]
@@ -245,7 +290,9 @@ def review_event(event_id: UUID, request: EventReviewRequest):
         "ends_at",
         "location",
     }
-    supplied_fields = request.model_fields_set
+    supplied_fields = request.model_fields_set - {"attendees", "calendar_account"}
+    if request.model_fields_set & {"attendees", "calendar_account"} and request.status != "confirmed":
+        raise HTTPException(status_code=422, detail="Convidados e conta só podem ser informados ao confirmar a reunião.")
     if not supplied_fields:
         raise HTTPException(status_code=422, detail="Informe as alterações do compromisso.")
 
@@ -439,7 +486,8 @@ def review_event(event_id: UUID, request: EventReviewRequest):
         if request.status == "confirmed":
             event = connection.execute(
                 """
-                SELECT id, title, description, starts_at, ends_at, location, all_day, review_only
+                SELECT id, title, description, starts_at, ends_at, location, all_day, review_only,
+                       inbox_email
                 FROM events
                 WHERE id = ? AND user_id = 'demo'
                   AND status IN ('pending', 'detected')
@@ -482,6 +530,9 @@ def review_event(event_id: UUID, request: EventReviewRequest):
                     ),
                 )
 
+            connected = [entry["account_email"] for entry in google_account_entries()]
+            target_account = _target_account(request.calendar_account, event["inbox_email"], connected)
+            attendees = _clean_attendees(request.attendees or [], target_account)
             try:
                 created_events = create_calendar_event(
                     title=event["title"],
@@ -490,6 +541,8 @@ def review_event(event_id: UUID, request: EventReviewRequest):
                     ends_at=datetime.fromisoformat(event["ends_at"]),
                     location=event["location"],
                     all_day=bool(event["all_day"]),
+                    attendees=attendees,
+                    account_emails=[target_account] if target_account else None,
                 )
             except ValueError as error:
                 raise HTTPException(status_code=400, detail=str(error)) from error
@@ -500,7 +553,7 @@ def review_event(event_id: UUID, request: EventReviewRequest):
                 ) from error
             account_event_ids = (
                 created_events if isinstance(created_events, dict)
-                else ({google_account_entries()[0]["account_email"]: created_events}
+                else ({(target_account or google_account_entries()[0]["account_email"]): created_events}
                       if created_events and google_account_entries() else {})
             )
             calendar_event_id = (
@@ -512,13 +565,16 @@ def review_event(event_id: UUID, request: EventReviewRequest):
                 """
                 UPDATE events
                 SET status = 'confirmed', provider_id = COALESCE(?, provider_id), updated_at = ?,
-                    duplicate_candidates_json='[]', review_only=0
+                    duplicate_candidates_json='[]', review_only=0,
+                    attendees_json = ?, calendar_account = ?
                 WHERE id = ? AND user_id = 'demo'
                   AND status IN ('pending', 'detected')
                 """,
                 (
                     calendar_event_id,
                     datetime.now(ZoneInfo("America/Fortaleza")).isoformat(),
+                    json.dumps(attendees if calendar_event_id else []),
+                    target_account or "",
                     str(event_id),
                 ),
             )
@@ -546,6 +602,8 @@ def review_event(event_id: UUID, request: EventReviewRequest):
                 "id": str(event_id),
                 "status": "confirmed",
                 "calendar_synced": bool(calendar_event_id),
+                "calendar_account": target_account or "",
+                "invited": attendees if calendar_event_id else [],
             }
 
         result = connection.execute(
@@ -851,14 +909,15 @@ def create_pending_event(request: EventConfirmationRequest):
             "SELECT id FROM events WHERE id = ? AND user_id = 'demo'",
             (meeting.id,),
         ).fetchone()
+        participants = [email for email in dict.fromkeys(p.strip().casefold() for p in request.participants) if valid_email(email)]
         if existing is None:
             connection.execute(
                 """
                 INSERT INTO events(
                     id, user_id, title, description, starts_at, ends_at, location,
-                    status, source, updated_at
+                    status, source, updated_at, participant_candidates_json
                 )
-                VALUES (?, 'demo', ?, ?, ?, ?, ?, 'pending', 'manual', ?)
+                VALUES (?, 'demo', ?, ?, ?, ?, ?, 'pending', 'manual', ?, ?)
                 """,
                 (
                     meeting.id,
@@ -868,6 +927,8 @@ def create_pending_event(request: EventConfirmationRequest):
                     meeting.ends_at.isoformat(),
                     meeting.location or "",
                     datetime.now(ZoneInfo("America/Fortaleza")).isoformat(),
+                    json.dumps([{"email": email, "name": "", "role": "participant", "suggested": True,
+                                 "reason": "Informado no chat"} for email in participants]),
                 ),
             )
 
@@ -927,142 +988,67 @@ def create_pending_task(request: TaskConfirmationRequest):
 @app.post("/api/chat")
 @account_operation
 def chat(request: ChatRequest):
+    """EV-08/09/10: conversa com memória persistente e ações reais (ver app.features.chat_engine)."""
     message = request.message.strip()
     if not message:
         raise HTTPException(status_code=422, detail="A mensagem não pode ser vazia.")
-
     try:
-        intent = detect_intent(message, request.history)
-    except (LookupError, RuntimeError, ValueError) as error:
+        return chat_turn(request.session_id, message)
+    except (ChatError, RuntimeError, LookupError, ValueError) as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
 
-    if not isinstance(intent, dict) or intent.get("intent") not in {
-        "create_event",
-        "other",
-    }:
-        raise HTTPException(
-            status_code=502,
-            detail="O detector de intenção retornou um resultado inválido.",
-        )
 
-    record_type = intent.get("record_type")
-    if record_type not in {"meeting", "deadline"}:
-        raise HTTPException(
-            status_code=502,
-            detail="O detector não identificou se o registro é reunião ou prazo.",
-        )
+@app.get("/api/chat/{session_id}")
+@account_operation
+def chat_history(session_id: str):
+    session = load_session(session_id)
+    return {"session_id": session["id"], "new_session": session["is_new"],
+            "messages": [] if session["is_new"] else session_messages(session["id"])}
 
-    if intent["intent"] == "other":
-        if any(term in message.casefold() for term in ("cancel", "desmarc", "remov")):
-            return {
-                "reply": "Para cancelar ou alterar um compromisso, abra a Agenda ou Aprovações e use a ação do item.",
-                "action": None,
-            }
-        try:
-            reply = generate_natural_response(
-                "Você é a EunomIA, uma assistente pessoal que conversa em português "
-                "brasileiro de forma natural, clara e objetiva. Responda à mensagem "
-                "do usuário sem retornar JSON.\n\n"
-                f"Mensagem do usuário: {message}"
-            )
-        except (LookupError, RuntimeError, ValueError) as error:
-            raise HTTPException(status_code=502, detail=str(error)) from error
-        return {"reply": reply, "action": None}
 
-    event_fields = {"title": "título"}
-    if record_type == "meeting":
-        event_fields.update({"date": "data", "time": "horário"})
-    elif intent.get("time") and not intent.get("date"):
-        event_fields["date"] = "data"
-    missing_fields = [
-        label
-        for key, label in event_fields.items()
-        if not isinstance(intent.get(key), str) or not intent[key].strip()
-    ]
-    if missing_fields:
-        labels = ", ".join(missing_fields)
-        return {
-            "reply": f"Para criar o compromisso, preciso que você informe {labels}.",
-            "action": None,
-        }
+class ChatNoteRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
 
-    title = intent["title"].strip()
-    if record_type == "deadline":
-        due_at = None
-        if intent.get("date"):
-            deadline_time = intent.get("time") or "23:59"
-            try:
-                due_at = datetime.strptime(
-                    f"{intent['date']} {deadline_time}",
-                    "%Y-%m-%d %H:%M",
-                ).replace(tzinfo=ZoneInfo("America/Fortaleza"))
-            except ValueError as error:
-                raise HTTPException(
-                    status_code=502,
-                    detail="O detector retornou um prazo com data ou horário inválido.",
-                ) from error
 
-        task = TaskDeadlineRecord(
-            id=str(uuid4()),
-            title=title,
-            description=(intent.get("description") or "").strip(),
-            responsible=(intent.get("responsible") or "").strip() or None,
-            due_at=due_at,
-            deadline_reference=(
-                (intent.get("deadline_reference") or "").strip() or None
-            ),
-            status="pending",
-            source="manual",
-        )
-        due_description = (
-            f", com prazo em {due_at.strftime('%d/%m/%Y às %H:%M')}"
-            if due_at
-            else ""
-        )
-        return {
-            "reply": (
-                f"Encontrei esta tarefa: “{task.title}”{due_description}. "
-                "Confirme para adicioná-la às pendências."
-            ),
-            "action": "record_confirmation_required",
-            "record_type": "deadline",
-            "record": task,
-        }
+@app.post("/api/chat/{session_id}/notes", status_code=201)
+@account_operation
+def chat_note(session_id: str, request: ChatNoteRequest):
+    """Registra na memória da conversa o resultado real de uma ação feita pelos botões do chat."""
+    session = load_session(session_id)
+    if session["is_new"]:
+        raise HTTPException(status_code=409, detail="A conversa mudou. Atualize o painel.")
+    append_message(session["id"], "assistant", request.text.strip(), {"action": "note"})
+    session["state"].pop("pending_cancel", None)
+    save_session(session)
+    return {"ok": True}
 
+
+@app.get("/api/events/{event_id}/origin")
+@account_operation
+def event_origin(event_id: UUID):
+    origin = record_origin("events", str(event_id))
+    if origin is None:
+        raise HTTPException(status_code=404, detail="Compromisso não encontrado.")
+    return origin
+
+
+@app.get("/api/tasks/{task_id}/origin")
+@account_operation
+def task_origin(task_id: UUID):
+    origin = record_origin("tasks", str(task_id))
+    if origin is None:
+        raise HTTPException(status_code=404, detail="Prazo não encontrado.")
+    return origin
+
+
+@app.post("/api/calendar/reconcile")
+@account_operation
+def calendar_reconcile():
+    """EV-04: reflete na EunomIA exclusões e alterações feitas direto no Google Calendar."""
     try:
-        starts_at = datetime.strptime(
-            f"{intent['date']} {intent['time']}",
-            "%Y-%m-%d %H:%M",
-        ).replace(tzinfo=ZoneInfo("America/Fortaleza"))
-    except ValueError as error:
-        raise HTTPException(
-            status_code=502,
-            detail="O detector retornou uma data ou horário inválido.",
-        ) from error
-
-    ends_at = starts_at + timedelta(hours=1)
-    meeting = MeetingRecord(
-        id=str(uuid4()),
-        title=title,
-        description=(intent.get("description") or "").strip(),
-        starts_at=starts_at,
-        ends_at=ends_at,
-        duration_minutes=60,
-        location="",
-        status="detected",
-        source="manual",
-    )
-
-    return {
-        "reply": (
-            f"Encontrei esta reunião: “{meeting.title}”, "
-            f"{starts_at.strftime('%d/%m/%Y às %H:%M')}. "
-            "Confirme para adicioná-la às pendências."
-        ),
-        "action": "record_confirmation_required",
-        "record_type": "meeting",
-        "record": meeting,
-    }
+        return reconcile_calendar()
+    except GoogleReauthorizationRequired as error:
+        raise HTTPException(status_code=401, detail=str(error)) from error
 
 
 @app.get("/api/integrations/google/status")

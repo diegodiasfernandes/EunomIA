@@ -134,14 +134,63 @@ def list_agenda(start_day: date | None = None) -> dict:
                         "time_zone": calendar.get("timeZone", "America/Sao_Paulo"),
                         "url": event.get("htmlLink"),
                         "account_email": account_email,
+                        "accounts": [account_email] if account_email else [],
+                        "ical_uid": event.get("iCalUID") or "",
                         "sort_at": start_dt.timestamp(),
                     }
             except HttpError as error:
                 if error.resp.status not in {403, 404}:
                     raise
                 warnings.append(f"Não foi possível consultar o calendário {calendar.get('summary', calendar_id)} ({account_email}).")
-    ordered = sorted(events.values(), key=lambda item: (item["sort_at"], item["id"]))
+    # EV-01: o mesmo convite pode aparecer em duas contas conectadas (organizador e convidado,
+    # ou eventos legados criados em todas as contas). Mostra uma vez e informa as contas.
+    kept: list[dict] = []
+    seen: dict[tuple, dict] = {}
+    for event in sorted(events.values(), key=lambda item: (item["origin"] != "eunomia", item["id"])):
+        keys = [("uid", event["ical_uid"], event["starts_at"])] if event["ical_uid"] else []
+        if event["local_id"]:
+            keys.append(("local", event["local_id"], event["starts_at"]))
+        existing = next((seen[key] for key in keys if key in seen), None)
+        if existing is not None:
+            for email in event["accounts"]:
+                if email not in existing["accounts"]:
+                    existing["accounts"].append(email)
+            existing["local_id"] = existing["local_id"] or event["local_id"]
+            target = existing
+        else:
+            kept.append(event)
+            target = event
+        for key in keys:
+            seen.setdefault(key, target)
+    ordered = sorted(kept, key=lambda item: (item["sort_at"], item["id"]))
     for event in ordered:
         del event["sort_at"]
+        del event["ical_uid"]
     return {"events": ordered, "from_date": start_day.isoformat(),
             "next_from": end_day.isoformat(), "warnings": warnings}
+
+
+def busy_in_google(start: datetime, end: datetime) -> list[dict]:
+    """EV-09: eventos do Google que se sobrepõem ao intervalo, em todas as contas conectadas."""
+    accounts = google_account_entries()
+    found = []
+    for account in accounts:
+        credentials = google_credentials(account["account_email"])
+        if credentials is None or not credentials.has_scopes([CALENDAR_LIST_SCOPE]):
+            raise AgendaAuthorizationError("Reconecte o Google para verificar conflitos na agenda.")
+        service = build("calendar", "v3", credentials=credentials)
+        for calendar in _pages(service.calendarList(), minAccessRole="reader", showDeleted=False):
+            if _commemorative_calendar(calendar):
+                continue
+            for event in _pages(service.events(), calendarId=calendar["id"], timeMin=start.isoformat(),
+                                timeMax=end.isoformat(), singleEvents=True, showDeleted=False, maxResults=250):
+                if event.get("status", "confirmed") != "confirmed" or event.get("eventType") == "birthday":
+                    continue
+                if "date" in event.get("start", {}):
+                    continue  # dia inteiro não bloqueia horário
+                if any(p.get("self") and p.get("responseStatus") == "declined" for p in event.get("attendees", [])):
+                    continue
+                found.append({"title": event.get("summary") or "Sem título",
+                              "starts_at": event["start"].get("dateTime"), "ends_at": event["end"].get("dateTime"),
+                              "account_email": account["account_email"], "provider_id": event.get("id")})
+    return found

@@ -15,14 +15,15 @@ import {
 } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 import { formatDue, formatShortDay, formatTime, meetingEnd, type Person } from "../lib/format";
-import { useSetStatus } from "../lib/queries";
+import { useSetStatus, type ConfirmOptions } from "../lib/queries";
 import type { ApprovalItem, Meeting } from "../lib/types";
+import { ConfirmMeetingDialog } from "./ConfirmMeetingDialog";
 import { useToast } from "./Toast";
 import { Button, IconButton, cn } from "./ui";
 
 export function useItemActions(item: ApprovalItem, onResolved?: () => void) {
     const toast = useToast();
-    const mutation = useSetStatus((googleSynced, status) => {
+    const mutation = useSetStatus(({ googleSynced, invited, account }, status) => {
         if (status === "rejected") toast("info", "Alteração descartada; a decisão anterior foi mantida.");
         else if (status === "cancelled")
             toast("info", item.record.pending_action === "cancel" ? "Cancelamento confirmado." : "Item descartado.");
@@ -30,7 +31,9 @@ export function useItemActions(item: ApprovalItem, onResolved?: () => void) {
             toast("ok", "Tarefa adicionada ao Google Tasks.");
         else if (item.kind === "deadline")
             toast("ok", "Prazo confirmado localmente. Conecte o Google Tasks para sincronizar os próximos.");
-        else if (googleSynced) toast("ok", "Evento criado no Google Calendar.");
+        else if (googleSynced && invited.length)
+            toast("ok", `Evento criado${account ? ` em ${account}` : ""} e convite enviado para ${invited.length} ${invited.length === 1 ? "pessoa" : "pessoas"}.`);
+        else if (googleSynced) toast("ok", `Evento criado no Google Calendar${account ? ` (${account})` : ""}.`);
         else
             toast(
                 "ok",
@@ -40,7 +43,9 @@ export function useItemActions(item: ApprovalItem, onResolved?: () => void) {
     });
 
     return {
-        confirm: () => mutation.mutate({ item, status: "confirmed" }),
+        confirm: (options?: ConfirmOptions, onDone?: () => void) =>
+            mutation.mutate({ item, status: "confirmed", options }, { onSuccess: () => onDone?.() }),
+        resetError: () => mutation.reset(),
         discard: () => mutation.mutate({ item, status: "cancelled" }),
         rejectChange: () => mutation.mutate({ item, status: "rejected" }),
         confirmCancellation: () => mutation.mutate({ item, status: "cancelled" }),
@@ -81,8 +86,17 @@ export function ActionBar({
     const busy = actions.busy !== null;
     const [confirmingCancellation, setConfirmingCancellation] = useState(false);
     const [confirmingDuplicate, setConfirmingDuplicate] = useState(false);
+    const [reviewingGuests, setReviewingGuests] = useState(false);
     const discard = item.record.pending_action ? actions.rejectChange : actions.discard;
     const confirmedMeeting = item.kind === "meeting" && item.record.status === "confirmed";
+    // EV-03: uma reunião nova só é criada no Google depois da revisão de convidados.
+    const needsGuestReview = item.kind === "meeting" && !confirmedMeeting && !item.record.pending_action;
+    const confirmNow = () => {
+        if (needsGuestReview) {
+            actions.resetError();
+            setReviewingGuests(true);
+        } else actions.confirm();
+    };
 
     return (
         <div>
@@ -94,7 +108,7 @@ export function ActionBar({
                         confirmedMeeting || item.record.pending_action === "cancel"
                             ? setConfirmingCancellation(true)
                             : item.kind === "meeting" && item.record.possible_duplicate
-                              ? setConfirmingDuplicate(true) : actions.confirm()
+                              ? setConfirmingDuplicate(true) : confirmNow()
                     }
                     disabled={busy || (item.kind === "meeting" && item.record.review_only)}
                 >
@@ -128,10 +142,20 @@ export function ActionBar({
                     )}
                 </IconButton>}
             </div>
-            {actions.error && (
+            {actions.error && !reviewingGuests && (
                 <p role="alert" className="mt-2 text-[12.5px] leading-snug text-danger">
                     {actions.error}
                 </p>
+            )}
+            {reviewingGuests && item.kind === "meeting" && (
+                <ConfirmMeetingDialog
+                    meeting={item.record}
+                    busy={actions.busy === "confirmed"}
+                    error={actions.error}
+                    calendarConnected={calendarConnected}
+                    onBack={() => { setReviewingGuests(false); actions.resetError(); }}
+                    onConfirm={(options) => actions.confirm(options, () => setReviewingGuests(false))}
+                />
             )}
             {item.kind === "meeting" && item.record.possible_duplicate && <div className="mt-2 rounded-control bg-warn-soft p-3 text-[12px] text-warn" role="status">
                 <p className="font-semibold">Possível duplicidade — revise antes de confirmar</p>
@@ -144,7 +168,7 @@ export function ActionBar({
             {confirmingDuplicate && <div className="absolute inset-0 z-50 grid place-items-center bg-black/35 p-4" role="dialog" aria-modal="true" aria-labelledby="duplicate-title">
                 <div className="rounded-card bg-surface p-4 shadow-card"><h3 id="duplicate-title" className="font-semibold">Possível duplicidade</h3>
                     <p className="mt-2 text-[13px]">Confira as correspondências indicadas. Deseja confirmar esta pendência mesmo assim?</p>
-                    <div className="mt-4 flex gap-2"><Button onClick={() => setConfirmingDuplicate(false)}>Voltar</Button><Button onClick={() => { setConfirmingDuplicate(false); actions.confirm(); }}>Confirmar mesmo assim</Button></div>
+                    <div className="mt-4 flex gap-2"><Button onClick={() => setConfirmingDuplicate(false)}>Voltar</Button><Button onClick={() => { setConfirmingDuplicate(false); confirmNow(); }}>Confirmar mesmo assim</Button></div>
                 </div>
             </div>}
             {confirmingCancellation && (

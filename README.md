@@ -66,12 +66,12 @@ O build verifica os tipos (`tsc`) e grava a extensão pronta em `extension/dist`
 1. Abra `chrome://extensions` (no Edge, `edge://extensions`).
 2. Ative o **Modo do desenvolvedor**.
 3. Clique em **Carregar sem compactação** e selecione a pasta `extension/dist`.
-4. A extensão **EunomIA para Google Calendar** aparece na lista; não é preciso fixá-la na barra, pois ela atua dentro do Calendar.
+4. A extensão **EunomIA** aparece na lista. Fixe-a na barra para abrir o painel lateral do Chrome em qualquer site (atalho **Alt+Shift+E**); no Google Calendar continua disponível também o botão flutuante.
 
 #### 4. Usar
 
 1. Inicie a API (`uvicorn app.main:app --reload --port 8000` em `backend`).
-2. Abra <https://calendar.google.com> (ou recarregue a aba, se já estava aberta) e clique no botão azul na lateral direita.
+2. Clique no ícone da EunomIA (ou **Alt+Shift+E**) para abrir o painel lateral do Chrome em qualquer aba. No <https://calendar.google.com> também há o botão azul na lateral direita. No painel lateral, o número de pendências aparece no ícone da extensão.
 3. Para importar e-mails e criar reuniões e tarefas no Google, clique em **Conectar Google**. O consentimento OAuth abre em uma janela própria, que fecha sozinha quando a API confirma as permissões do Calendar e do Tasks. Esse passo exige as credenciais descritas em [Google OAuth](#google-oauth).
 
 #### Desenvolvimento com recarga automática
@@ -111,11 +111,19 @@ backend\.venv\Scripts\python.exe extension\tests\accounts_browser.py
 
 O teste usa Chrome headless com perfil temporário e API simulada local: verifica abertura, identidade, fechamento por Esc e clique fora, confirmação, cancelamento, falha, nova tentativa e estado desconectado. Não acessa nem desconecta contas Google reais.
 
+O teste ponta a ponta do backlog de evolução usa a API real com SQLite temporário e simula apenas Gemini e Google:
+
+```powershell
+backend\.venv\Scripts\python.exe extension\tests\backlog_e2e.py
+```
+
+Cobre convidados e escolha de conta antes de criar o evento, falha sem falso sucesso, origem da sugestão (linha do tempo, anexos, Drive e link do Gmail), filtro de contas na agenda, sincronização vinda do Google, diálogo guiado do chat com correção, consulta e cancelamento com confirmação, e restauração da conversa após recarregar.
+
 ## Contas Google
 
 Clique no avatar ou no e-mail do cabeçalho para abrir **Contas conectadas**. **Desconectar** pede confirmação antes de chamar `POST /api/integrations/google/disconnect` com `expected_email` e `confirmed: true`. O backend revoga a autorização no Google, remove os tokens locais e invalida tentativas OAuth pendentes. Se a revogação falhar, retorna erro e preserva a conexão local para nova tentativa. Eventos, e-mails e tarefas no Google não são apagados; as credenciais OAuth da aplicação permanecem intactas.
 
-É possível conectar várias contas Google pelo botão **Adicionar outra conta Google**. A varredura aplica o mesmo intervalo selecionado a todas as caixas de entrada; mensagens e sugestões são identificadas pela conta de origem. Reuniões confirmadas são criadas no calendário principal de cada conta conectada e autorizada. Desconectar uma conta não remove as outras nem apaga eventos, mensagens ou tarefas no Google.
+É possível conectar várias contas Google pelo botão **Adicionar outra conta Google**. A varredura aplica o mesmo intervalo selecionado a todas as caixas de entrada; mensagens e sugestões são identificadas pela conta de origem. Cada reunião confirmada é criada em uma única agenda: a conta escolhida na confirmação (por padrão, a caixa de entrada de onde veio a sugestão). A aba Agenda consolida as contas, mostra a conta de cada evento, junta eventos que aparecem em mais de uma agenda e pode ser filtrada por conta. Desconectar uma conta não remove as outras nem apaga eventos, mensagens ou tarefas no Google.
 
 O status retornado por `/api/integrations/google/status` e `/api/dashboard` inclui a lista de contas e identificadores de conexão, sem tokens. O nome real é obtido do Google durante a autorização com a permissão `userinfo.profile`; conexões anteriores podem precisar de nova autorização para fornecê-lo. Sem nome disponível, o painel usa “Conta Google” e o e-mail real. O OAuth permite escolher a conta com `consent select_account`.
 
@@ -127,7 +135,7 @@ Os registros locais pertencem ao workspace compartilhado das contas conectadas; 
 2. Crie um OAuth Client ID do tipo **Web application**.
 3. Cadastre `http://localhost:8000/api/integrations/google/callback` como URI de redirecionamento autorizada.
 4. Informe `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` no `backend/.env`.
-5. Reinicie a API e autorize as contas pelo endpoint `/api/integrations/google/auth` ou pelo painel. A varredura acessa cada Gmail conectado e exige `GEMINI_API_KEY` para identificar compromissos nas mensagens. Ao confirmar uma reunião, a EunomIA cria um evento nos calendários principais de todas as contas conectadas; ao confirmar um prazo, cria uma tarefa na lista padrão do Google Tasks. Contas já conectadas devem ser reconectadas para conceder permissões novas.
+5. Reinicie a API e autorize as contas pelo endpoint `/api/integrations/google/auth` ou pelo painel. A varredura acessa cada Gmail conectado e exige `GEMINI_API_KEY` para identificar compromissos nas mensagens. Ao confirmar uma reunião, a EunomIA cria o evento no calendário principal da conta escolhida e envia os convites aos convidados revisados; ao confirmar um prazo, cria uma tarefa na lista padrão do Google Tasks. Contas já conectadas devem ser reconectadas para conceder permissões novas.
 
 O callback HTTP é permitido apenas para endereços locais (`localhost`, `127.0.0.1` ou `::1`) durante o desenvolvimento; ambientes de produção devem usar HTTPS.
 
@@ -144,6 +152,17 @@ A listagem começa à meia-noite de hoje no fuso `America/Sao_Paulo` e consulta 
 Calendários especiais de feriados e aniversários dos contatos são omitidos por seus identificadores do Google. Eventos do tipo `birthday` também são omitidos, inclusive no calendário principal. Os calendários pessoais e compartilhados, eventos normais e eventos da EunomIA são preservados; tarefas e aprovações mantêm seu funcionamento. O filtro afeta somente a exibição na EunomIA, sem excluir calendários ou eventos no Google.
 
 Somente eventos reais, não cancelados ou recusados, são exibidos. O ID do Google vincula os eventos do calendário principal aos registros locais já aprovados, inclusive instâncias recorrentes; esses recebem **Confirmado**. Eventos externos recebem **Google**. Alterações feitas no Google são refletidas pela leitura seguinte, sem sobrescrever propostas pendentes. Eventos de dia inteiro preservam suas datas; o término retornado pelo Google é exclusivo e a interface mostra o último dia incluído. Sem conexão, a extensão pede autorização e não apresenta dados demonstrativos.
+
+## Convidados, origem e sincronização
+
+- **Convidados (EV-02/03):** a varredura sugere participantes por papel (quem escreveu ou estava em Para vem marcado; quem estava em cópia ou só foi mencionado fica desmarcado; contas próprias e endereços automáticos são ignorados). **Adicionar ao Calendar** abre a revisão: conta de destino, convidados, adicionar e-mail. **Voltar** não cria nada; uma falha do Google é mostrada sem marcar o item como concluído. O evento é criado com `sendUpdates=all`.
+- **Origem (EV-05/06/07):** o detalhe de reuniões e prazos tem **Origem da sugestão**, com a linha do tempo da negociação, anexos, links do Drive e **Abrir conversa original no Gmail** (`GET /api/events/{id}/origin`, `GET /api/tasks/{id}/origin`).
+- **Anexos (EV-06):** PDFs e imagens são enviados ao Gemini; texto, CSV, ICS, DOCX e XLSX têm o texto extraído. Variáveis: `EUNOMIA_ATTACHMENT_ANALYSIS` (`1`/`0`, padrão ligado), `EUNOMIA_ATTACHMENT_MAX_BYTES` (padrão 4 MB) e `EUNOMIA_ATTACHMENT_MAX_PER_THREAD` (padrão 3). Anexos não lidos aparecem na origem com o motivo.
+- **Sincronização vinda do Google (EV-04):** `POST /api/calendar/reconcile`, chamado pelo painel a cada 2 minutos, atualiza reuniões confirmadas alteradas no Google e marca como canceladas as excluídas lá. Itens com ação pendente não são tocados.
+
+## Chat
+
+O chat (`POST /api/chat` com `session_id`) conduz o pedido uma pergunta por vez (assunto, dia, horário e duração, e-mail dos convidados), guarda o rascunho na sessão e mostra um resumo com conflitos antes de enviar para Aprovações. Correções atualizam o mesmo rascunho, sem duplicar. Também consulta a agenda (“o que tenho amanhã?”) e cancela ou remarca eventos; o cancelamento só acontece pelo botão de confirmação do cartão. A conversa fica salva no backend (`GET /api/chat/{session_id}`) e é restaurada ao reabrir o painel; **Nova conversa** começa outra sessão.
 
 ## Gemini
 
@@ -193,4 +212,4 @@ Após alterar o código, reinicie a instância correta da API e recarregue `exte
 
 ## Limites desta versão
 
-Reuniões confirmadas pelo chat aparecem em Pendências e recebem duração padrão de uma hora. Tarefas confirmadas aparecem como prazos em Pendências, com responsável e referência de prazo quando informados. A varredura do Gmail também adiciona reuniões e prazos diretamente a Pendências. As confirmações criam os respectivos itens no Google Calendar ou Google Tasks quando a conta estiver conectada e autorizada. O protótipo ainda não inclui login próprio, isolamento multiusuário, remoção/desconexão de credenciais, atualização incremental em segundo plano, notificações ou voz.
+Reuniões criadas pelo chat aparecem em Aprovações e recebem duração padrão de uma hora quando ela não é informada. Tarefas confirmadas aparecem como prazos em Pendências, com responsável e referência de prazo quando informados. A varredura do Gmail também adiciona reuniões e prazos diretamente a Pendências. As confirmações criam os respectivos itens no Google Calendar ou Google Tasks quando a conta estiver conectada e autorizada. O protótipo ainda não inclui login próprio, isolamento multiusuário, atualização incremental da varredura em segundo plano, notificações ou voz.

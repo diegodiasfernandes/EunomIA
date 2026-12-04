@@ -248,11 +248,58 @@ def initialize_database():
         if "inbox_email" not in event_columns:
             connection.execute("ALTER TABLE events ADD COLUMN inbox_email TEXT NOT NULL DEFAULT ''")
 
+        # EV-02/03/05/07: convidados, conta de destino e origem rastreável do compromisso.
+        for column, definition in {
+            "timeline_json": "TEXT NOT NULL DEFAULT '[]'",
+            "attendees_json": "TEXT NOT NULL DEFAULT '[]'",
+            "participant_candidates_json": "TEXT NOT NULL DEFAULT '[]'",
+            "calendar_account": "TEXT NOT NULL DEFAULT ''",
+        }.items():
+            if column not in event_columns:
+                connection.execute(f"ALTER TABLE events ADD COLUMN {column} {definition}")
+
         task_columns = {
             row["name"] for row in connection.execute("PRAGMA table_info(tasks)")
         }
         if "inbox_email" not in task_columns:
             connection.execute("ALTER TABLE tasks ADD COLUMN inbox_email TEXT NOT NULL DEFAULT ''")
+        if "timeline_json" not in task_columns:
+            connection.execute("ALTER TABLE tasks ADD COLUMN timeline_json TEXT NOT NULL DEFAULT '[]'")
+
+        email_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(emails)")
+        }
+        for column, definition in {
+            "gmail_message_id": "TEXT NOT NULL DEFAULT ''",
+            "gmail_thread_id": "TEXT NOT NULL DEFAULT ''",
+            "mailbox": "TEXT NOT NULL DEFAULT ''",
+            "recipients": "TEXT NOT NULL DEFAULT ''",
+            "cc": "TEXT NOT NULL DEFAULT ''",
+            "attachments_json": "TEXT NOT NULL DEFAULT '[]'",
+            "links_json": "TEXT NOT NULL DEFAULT '[]'",
+        }.items():
+            if column not in email_columns:
+                connection.execute(f"ALTER TABLE emails ADD COLUMN {column} {definition}")
+
+        # EV-08: estado persistente do diálogo, isolado pelo conjunto de contas conectadas.
+        connection.executescript("""
+            CREATE TABLE IF NOT EXISTS chat_sessions (
+                id TEXT PRIMARY KEY,
+                scope TEXT NOT NULL,
+                state_json TEXT NOT NULL DEFAULT '{}',
+                summary TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+                role TEXT NOT NULL,
+                text TEXT NOT NULL,
+                payload_json TEXT NOT NULL DEFAULT '{}',
+                summarized INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+        """)
 
         connection.execute(
             """INSERT OR IGNORE INTO event_calendar_links(event_id, account_email, provider_id, calendar_id)

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { api } from "./api";
 import { isOpenStatus, itemDate, meetingEnd } from "./format";
 import type {
@@ -114,28 +114,78 @@ export function useWorkspace() {
     };
 }
 
+export interface ConfirmOptions {
+    attendees?: string[];
+    calendar_account?: string;
+}
+
+export interface StatusOutcome {
+    googleSynced: boolean;
+    invited: string[];
+    account: string;
+}
+
 export function useSetStatus(
-    onSuccess: (googleSynced: boolean, status: "confirmed" | "cancelled" | "rejected") => void,
+    onSuccess: (outcome: StatusOutcome, status: "confirmed" | "cancelled" | "rejected") => void,
 ) {
     const refresh = useRefreshAll();
     return useMutation({
         mutationFn: async ({
             item,
             status,
+            options,
         }: {
             item: ApprovalItem;
             status: "confirmed" | "cancelled" | "rejected";
-        }) => {
+            options?: ConfirmOptions;
+        }): Promise<StatusOutcome> => {
             if (item.kind === "meeting") {
-                const result = await api.setMeetingStatus(item.record.id, status);
-                return Boolean(result.calendar_synced);
+                const result = await api.setMeetingStatus(item.record.id, status, options);
+                return {
+                    googleSynced: Boolean(result.calendar_synced),
+                    invited: result.invited ?? [],
+                    account: result.calendar_account ?? "",
+                };
             }
             const result = await api.setTaskStatus(item.record.id, status);
-            return Boolean(result.google_tasks_synced);
+            return { googleSynced: Boolean(result.google_tasks_synced), invited: [], account: "" };
         },
-        onSuccess: (googleSynced, { status }) => onSuccess(googleSynced, status),
+        onSuccess: (outcome, { status }) => onSuccess(outcome, status),
         onSettled: refresh,
     });
+}
+
+export function useOrigin(kind: "meeting" | "deadline", id: string, enabled: boolean) {
+    return useQuery({
+        queryKey: ["origin", kind, id],
+        queryFn: () => api.origin(kind, id),
+        enabled,
+        staleTime: 60_000,
+        retry: false,
+    });
+}
+
+/** EV-04: traz para a EunomIA o que foi alterado ou excluído direto no Google Calendar. */
+export function useCalendarReconcile(enabled: boolean, onChange: (updated: number, cancelled: number) => void) {
+    const refresh = useRefreshAll();
+    const query = useQuery({
+        queryKey: ["calendar-reconcile"],
+        queryFn: api.reconcileCalendar,
+        enabled,
+        refetchInterval: 120_000,
+        refetchOnWindowFocus: true,
+        retry: false,
+        staleTime: 30_000,
+    });
+    const { data } = query;
+    const signature = data ? `${data.updated}:${data.cancelled}:${query.dataUpdatedAt}` : "";
+    useEffect(() => {
+        if (!data || (!data.updated && !data.cancelled)) return;
+        void refresh();
+        onChange(data.updated, data.cancelled);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [signature]);
+    return query;
 }
 
 export function useRestoreMeeting() {
@@ -179,6 +229,6 @@ export function useSyncEmails() {
     });
 }
 
-export function useChat() {
-    return useMutation({ mutationFn: ({ message, history }: { message: string; history: string[] }) => api.chat(message, history) });
+export function useRefresh() {
+    return useRefreshAll();
 }

@@ -8,8 +8,10 @@ import {
     NotePencilIcon,
     PencilSimpleIcon,
     UserIcon,
+    UsersIcon,
     type Icon,
 } from "@phosphor-icons/react";
+import { OriginSection } from "./OriginSection";
 import { motion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -76,7 +78,8 @@ export function DetailSheet({
 
     function restoreForAgenda() {
         if (item.kind !== "meeting") return;
-        restore.mutate(item.record.id, { onSuccess: () => actions.confirm() });
+        // Volta para as pendências; a criação no Google passa pela revisão de convidados (EV-03).
+        restore.mutate(item.record.id);
     }
 
     function restoreForEditing() {
@@ -180,6 +183,20 @@ export function DetailSheet({
                                     </Row>
                                 </>
                             )}
+                            {item.kind === "meeting" && item.record.status === "confirmed" && (
+                                <>
+                                    {item.record.calendar_account && (
+                                        <Row icon={CalendarCheckIcon} label="Criado na agenda de">
+                                            {item.record.calendar_account}
+                                        </Row>
+                                    )}
+                                    <Row icon={UsersIcon} label="Convidados">
+                                        {item.record.attendees?.length
+                                            ? item.record.attendees.join(", ")
+                                            : <span className="text-ink-3">Nenhum convidado</span>}
+                                    </Row>
+                                </>
+                            )}
                             {item.record.inbox_email && (
                                 <Row icon={EnvelopeSimpleIcon} label="Caixa de entrada">
                                     {item.record.inbox_email.split(",").join(", ")}
@@ -227,6 +244,7 @@ export function DetailSheet({
                             <ConflictNote meeting={item.record} className="mt-2" />
                         )}
                         <Assumptions items={item.record.inferred_fields} className="mt-3" />
+                        <OriginSection item={item} />
                     </div>
 
                     {open && (
@@ -244,7 +262,7 @@ export function DetailSheet({
                         <div className="border-t border-line bg-surface px-4 py-3">
                             <p className="mb-3 text-[12.5px] leading-relaxed text-ink-3">
                                 {canRestoreDirect
-                                    ? "Este evento foi descartado. Você pode restaurá-lo diretamente ou ajustar os detalhes antes de aprovar."
+                                    ? "Este evento foi descartado. Você pode restaurá-lo para revisar os convidados e aprovar, ou ajustar os detalhes antes."
                                     : "Este evento já passou. Ajuste a data antes de aprová-lo para a agenda."}
                             </p>
                             <div className="flex gap-2">
@@ -256,7 +274,7 @@ export function DetailSheet({
                                         disabled={restore.isPending || actions.busy !== null}
                                     >
                                         <CalendarCheckIcon size={16} weight="bold" />
-                                        {restore.isPending ? "Restaurando..." : "Resgatar para agenda"}
+                                        {restore.isPending ? "Restaurando..." : "Restaurar e revisar"}
                                     </Button>
                                 )}
                                 <Button

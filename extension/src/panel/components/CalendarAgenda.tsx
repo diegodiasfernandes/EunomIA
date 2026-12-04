@@ -1,5 +1,6 @@
 import { ArrowsClockwiseIcon, CalendarBlankIcon, GoogleLogoIcon } from "@phosphor-icons/react";
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { dayLabel, formatDuration, formatTime } from "../lib/format";
 import { api } from "../lib/api";
 import type { CalendarEvent, GoogleStatus } from "../lib/types";
@@ -36,7 +37,7 @@ export function groupCalendarEvents(events: CalendarEvent[]) {
     return [...groups.entries()];
 }
 
-function CalendarRow({ event }: { event: CalendarEvent }) {
+function CalendarRow({ event, showAccount }: { event: CalendarEvent; showAccount: boolean }) {
     return (
         <details className="group px-3.5 py-3">
             <summary className="flex cursor-pointer list-none items-start gap-3 rounded-sm [&::-webkit-details-marker]:hidden">
@@ -49,7 +50,7 @@ function CalendarRow({ event }: { event: CalendarEvent }) {
                 <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13.5px] font-medium group-open:whitespace-normal">{event.title}</span>
                     <span className="block truncate text-[12px] text-ink-3">{event.location || "Sem local definido"}</span>
-                    <span className="block truncate text-[11px] text-ink-3">{event.calendar_name}</span>
+                    <span className="block truncate text-[11px] text-ink-3">{event.calendar_name}{showAccount && (event.accounts?.length ? ` · ${event.accounts.join(", ")}` : event.account_email ? ` · ${event.account_email}` : "")}</span>
                 </span>
                 <Pill tone={event.origin === "eunomia" ? "ok" : "muted"}>
                     {event.origin === "eunomia" ? "Confirmado" : "Google"}
@@ -70,6 +71,9 @@ export function CalendarAgenda({ google, connecting, onConnect }: {
     onConnect: () => void;
 }) {
     const ready = Boolean(google?.connected && google.agenda_connected);
+    const accounts = (google?.accounts ?? []).map((account) => account.email);
+    const [account, setAccount] = useState<string>("all");
+    const activeAccount = account !== "all" && accounts.includes(account) ? account : "all";
     const agenda = useInfiniteQuery({
         queryKey: ["calendar-agenda", google?.email, google?.connection_id],
         queryFn: ({ pageParam }) => api.agenda(pageParam),
@@ -80,7 +84,12 @@ export function CalendarAgenda({ google, connecting, onConnect }: {
         staleTime: 30_000,
     });
     const pages = agenda.data?.pages ?? [];
-    const groups = groupCalendarEvents(pages.flatMap((page) => page.events));
+    // EV-01: visão consolidada com filtro por conta; um evento visto por duas contas aparece uma vez.
+    const groups = groupCalendarEvents(
+        pages
+            .flatMap((page) => page.events)
+            .filter((event) => activeAccount === "all" || (event.accounts?.length ? event.accounts : [event.account_email]).includes(activeAccount)),
+    );
     const warnings = [...new Set(pages.flatMap((page) => page.warnings))];
 
     return (
@@ -104,12 +113,27 @@ export function CalendarAgenda({ google, connecting, onConnect }: {
                         <Button onClick={() => void agenda.refetch()} disabled={agenda.isFetching}>Tentar novamente</Button>
                         <Button onClick={onConnect} disabled={connecting}>Reconectar Google</Button>
                     </div>}
+                    {accounts.length > 1 && (
+                        <div role="group" aria-label="Filtrar por conta" className="mb-3 flex flex-wrap gap-1.5">
+                            {["all", ...accounts].map((value) => (
+                                <button
+                                    key={value}
+                                    type="button"
+                                    aria-pressed={activeAccount === value}
+                                    onClick={() => setAccount(value)}
+                                    className={`max-w-full truncate rounded-full border px-3 py-1 text-[12px] ${activeAccount === value ? "border-accent bg-accent-soft text-accent-ink" : "border-line-strong text-ink-2 hover:bg-sunken"}`}
+                                >
+                                    {value === "all" ? "Todas as contas" : value}
+                                </button>
+                            ))}
+                        </div>
+                    )}
                     {warnings.map((warning) => <p role="status" key={warning} className="mb-3 rounded-control bg-warn-soft p-3 text-[12px] text-warn">{warning}</p>)}
                     {agenda.isPending ? <div aria-label="Carregando agenda" className="space-y-3">{[0, 1, 2].map((key) => <Skeleton key={key} className="h-20 w-full" />)}</div> : (
                         <div className="space-y-4">
                             {groups.map(([day, events]) => <section key={day}>
                                 <h3 className="mb-2 text-[12.5px] font-semibold text-ink-2">{dayLabel(`${day}T00:00:00`)} — {day.slice(8)}/{day.slice(5, 7)}</h3>
-                                <div className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface shadow-card">{events.map((event) => <CalendarRow key={event.id} event={event} />)}</div>
+                                <div className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface shadow-card">{events.map((event) => <CalendarRow key={event.id} event={event} showAccount={accounts.length > 1} />)}</div>
                             </section>)}
                             {!groups.length && !agenda.error && <p className="px-2 py-5 text-[13px] text-ink-3">Nenhum compromisso nos períodos consultados.</p>}
                             {pages.length > 0 && <div className="space-y-2 pb-2">
