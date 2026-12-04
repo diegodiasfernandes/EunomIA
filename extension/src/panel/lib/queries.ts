@@ -138,6 +138,14 @@ export function useSetStatus(
     });
 }
 
+export function useRestoreMeeting() {
+    const refresh = useRefreshAll();
+    return useMutation({
+        mutationFn: (id: string) => api.setMeetingStatus(id, "pending"),
+        onSettled: refresh,
+    });
+}
+
 export function useEditItem() {
     const refresh = useRefreshAll();
     return useMutation({

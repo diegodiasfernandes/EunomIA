@@ -1,10 +1,12 @@
 import {
     ArrowLeftIcon,
     CalendarBlankIcon,
+    CalendarCheckIcon,
     EnvelopeSimpleIcon,
     FlagIcon,
     MapPinIcon,
     NotePencilIcon,
+    PencilSimpleIcon,
     UserIcon,
     type Icon,
 } from "@phosphor-icons/react";
@@ -23,10 +25,11 @@ import {
     sourceLabel,
     STATUS_LABEL,
 } from "../lib/format";
+import { useRestoreMeeting } from "../lib/queries";
 import type { ApprovalItem } from "../lib/types";
 import { EditForm } from "./EditForm";
 import { ActionBar, Assumptions, ConflictNote, useItemActions } from "./item-parts";
-import { Pill, type Tone } from "./ui";
+import { Button, Pill, type Tone } from "./ui";
 
 function Row({ icon: Glyph, label, children }: { icon: Icon; label: string; children: ReactNode }) {
     return (
@@ -62,9 +65,24 @@ export function DetailSheet({
     const open = isOpenStatus(item.record.status);
     const [editing, setEditing] = useState(startEditing && open);
     const actions = useItemActions(item, onClose);
+    const restore = useRestoreMeeting();
     const back = useRef<HTMLButtonElement>(null);
     const people = parseSenders(item.record.sender);
     const description = cleanDescription(item.record.description);
+    const canRestore = item.kind === "meeting" &&
+        (item.record.status === "cancelled" || item.record.status === "rejected");
+    const canRestoreDirect = item.kind === "meeting" &&
+        meetingEnd(item.record).getTime() > Date.now();
+
+    function restoreForAgenda() {
+        if (item.kind !== "meeting") return;
+        restore.mutate(item.record.id, { onSuccess: () => actions.confirm() });
+    }
+
+    function restoreForEditing() {
+        if (item.kind !== "meeting") return;
+        restore.mutate(item.record.id, { onSuccess: () => setEditing(true) });
+    }
 
     useEffect(() => {
         back.current?.focus();
@@ -220,6 +238,42 @@ export function DetailSheet({
                                 tasksConnected={tasksConnected}
                                 onEdit={() => setEditing(true)}
                             />
+                        </div>
+                    )}
+                    {canRestore && (
+                        <div className="border-t border-line bg-surface px-4 py-3">
+                            <p className="mb-3 text-[12.5px] leading-relaxed text-ink-3">
+                                {canRestoreDirect
+                                    ? "Este evento foi descartado. Você pode restaurá-lo diretamente ou ajustar os detalhes antes de aprovar."
+                                    : "Este evento já passou. Ajuste a data antes de aprová-lo para a agenda."}
+                            </p>
+                            <div className="flex gap-2">
+                                {canRestoreDirect && (
+                                    <Button
+                                        variant="primary"
+                                        className="flex-1"
+                                        onClick={restoreForAgenda}
+                                        disabled={restore.isPending || actions.busy !== null}
+                                    >
+                                        <CalendarCheckIcon size={16} weight="bold" />
+                                        {restore.isPending ? "Restaurando..." : "Resgatar para agenda"}
+                                    </Button>
+                                )}
+                                <Button
+                                    variant="secondary"
+                                    className="flex-1"
+                                    onClick={restoreForEditing}
+                                    disabled={restore.isPending || actions.busy !== null}
+                                >
+                                    <PencilSimpleIcon size={16} />
+                                    {restore.isPending ? "Preparando..." : "Editar e aprovar"}
+                                </Button>
+                            </div>
+                            {(restore.error || actions.error) && (
+                                <p role="alert" className="mt-2 text-[12.5px] leading-snug text-danger">
+                                    {restore.error?.message ?? actions.error}
+                                </p>
+                            )}
                         </div>
                     )}
                 </>

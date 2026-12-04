@@ -359,6 +359,44 @@ class GoogleIntegrationApiTests(unittest.TestCase):
         self.assertEqual(response.json()["status"], "cancelled")
         delete.assert_called_once_with("calendar-event-id")
 
+    def test_cancelled_or_rejected_meeting_can_be_restored_to_pending(self):
+        event_ids = {
+            "cancelled": "b1f94185-d280-43a8-9b26-62c48c7f4005",
+            "rejected": "b1f94185-d280-43a8-9b26-62c48c7f4006",
+            "confirmed": "b1f94185-d280-43a8-9b26-62c48c7f4007",
+        }
+        from app.db import connect
+
+        with connect() as connection:
+            for status, event_id in event_ids.items():
+                connection.execute(
+                    """INSERT INTO events(
+                           id, user_id, title, starts_at, ends_at, status, source, updated_at
+                       ) VALUES (?, 'demo', ?, '2030-08-01T10:00:00-03:00',
+                                 '2030-08-01T11:00:00-03:00', ?, 'manual',
+                                 '2030-07-01T00:00:00-03:00')""",
+                    (event_id, f"Reunião {status}", status),
+                )
+
+        restored = [
+            self.client.patch(
+                f"/api/events/{event_ids[status]}",
+                json={"status": "pending"},
+            )
+            for status in ("cancelled", "rejected")
+        ]
+        confirmed = self.client.patch(
+            f"/api/events/{event_ids['confirmed']}",
+            json={"status": "pending"},
+        )
+
+        self.assertEqual([response.status_code for response in restored], [200, 200])
+        self.assertEqual(
+            [response.json()["status"] for response in restored],
+            ["pending", "pending"],
+        )
+        self.assertEqual(confirmed.status_code, 409)
+
     def test_reviewing_email_deadline_accepts_to_pending_or_rejects(self):
         task_ids = {
             "accepted": "32e8bc65-588a-443e-97fc-43c1c637ef10",

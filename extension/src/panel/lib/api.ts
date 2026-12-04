@@ -90,7 +90,10 @@ export const api = {
     taskHistory: () =>
         http.get<{ tasks: TaskHistory[] }>("/api/tasks/history").then((r) => r.data.tasks),
 
-    setMeetingStatus: (id: string, status: Extract<RecordStatus, "confirmed" | "cancelled" | "rejected">) =>
+    setMeetingStatus: (
+        id: string,
+        status: Extract<RecordStatus, "pending" | "confirmed" | "cancelled" | "rejected">,
+    ) =>
         http
             .patch<{
                 id: string;

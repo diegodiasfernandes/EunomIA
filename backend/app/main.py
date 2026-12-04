@@ -557,6 +557,8 @@ def review_event(event_id: UUID, request: EventReviewRequest):
                   (source = 'email' AND status = 'detected'
                    AND ? IN ('pending', 'rejected'))
                   OR
+                  (status IN ('cancelled', 'rejected') AND ? = 'pending')
+                  OR
                   (status IN ('pending', 'detected')
                    AND ? IN ('confirmed', 'cancelled'))
               )
@@ -565,6 +567,7 @@ def review_event(event_id: UUID, request: EventReviewRequest):
                 request.status,
                 datetime.now(ZoneInfo("America/Fortaleza")).isoformat(),
                 str(event_id),
+                request.status,
                 request.status,
                 request.status,
             ),
