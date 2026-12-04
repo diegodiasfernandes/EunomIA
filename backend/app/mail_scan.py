@@ -84,7 +84,40 @@ def message_body(payload, gmail=None, message_id=None):
     return "\n".join(bodies + calendar).strip()
 
 
-def load_threads(gmail, since, until):
+def message_attachments(payload):
+    """Arquivos anexados (com nome) de uma mensagem do Gmail, sem baixar o conteúdo."""
+    found = []
+
+    def visit(part):
+        filename = str(part.get("filename") or "").strip()
+        body = part.get("body", {})
+        if filename and (body.get("attachmentId") or body.get("data")):
+            found.append({
+                "filename": filename,
+                "mime_type": part.get("mimeType", "application/octet-stream"),
+                "size": int(body.get("size") or 0),
+                "attachment_id": body.get("attachmentId"),
+                "data": body.get("data"),
+            })
+        for child in part.get("parts", []):
+            visit(child)
+
+    visit(payload)
+    return found
+
+
+DRIVE_LINK = re.compile(r"https://(?:drive|docs)\.google\.com/[^\s<>\"')\]]+")
+
+
+def drive_links(text):
+    return list(dict.fromkeys(link.rstrip(".,;") for link in DRIVE_LINK.findall(str(text or ""))))
+
+
+def load_threads(gmail, since, until, attachment_index=None):
+    """attachment_index, quando informado, recebe {(message_id, filename): anexo} para leitura posterior.
+
+    Os IDs de anexo do Gmail mudam entre requisições; por isso ficam fora do conteúdo usado no cache.
+    """
     tz = scan_timezone()
     lower = int(datetime.combine(since, time.min, tz).timestamp())
     upper = int(datetime.combine(until + timedelta(days=1), time.min, tz).timestamp())
@@ -124,7 +157,7 @@ def load_threads(gmail, since, until):
                 continue
             payload = item.get("payload", {})
             headers = {h["name"].lower(): h["value"] for h in payload.get("headers", [])}
-            messages.append({
+            message = {
                 "id": item["id"], "thread_id": thread_id,
                 "subject": headers.get("subject", "(sem assunto)"),
                 "sender": headers.get("from", ""),
@@ -132,7 +165,18 @@ def load_threads(gmail, since, until):
                 "received_at": datetime.fromtimestamp(int(item["internalDate"]) / 1000, tz).isoformat(),
                 "snippet": item.get("snippet", ""),
                 "body": message_body(payload, gmail, item["id"]),
-            })
+            }
+            attachments = message_attachments(payload)
+            if attachments:
+                # Só metadados estáveis entram na mensagem (e no hash do cache).
+                message["attachments"] = [
+                    {"filename": a["filename"], "mime_type": a["mime_type"], "size": a["size"]}
+                    for a in attachments
+                ]
+                if attachment_index is not None:
+                    for attachment in attachments:
+                        attachment_index[(item["id"], attachment["filename"])] = attachment
+            messages.append(message)
         if messages:
             threads[thread_id] = sorted({m["id"]: m for m in messages}.values(), key=lambda m: (m["received_at"], m["id"]))
             count("threads_loaded")

@@ -15,7 +15,7 @@ import { Tabs, type TabId } from "./components/Tabs";
 import { ToastProvider, useToast } from "./components/Toast";
 import { plural } from "./lib/format";
 import { notifyPendingCount, onHostMessage, requestClose } from "./lib/host";
-import { useDashboard, useSyncEmails, useWorkspace } from "./lib/queries";
+import { useCalendarReconcile, useDashboard, useSyncEmails, useWorkspace } from "./lib/queries";
 import { api } from "./lib/api";
 import type { ApprovalItem, Meeting, SyncRange, SyncResult } from "./lib/types";
 import { useChatSession } from "./lib/useChatSession";
@@ -42,8 +42,14 @@ function Panel({ google }: { google: ReturnType<typeof useGoogleConnect> }) {
     const workspace = useWorkspace();
     const toast = useToast();
     const client = useQueryClient();
-    const chat = useChatSession();
+    const chat = useChatSession(workspace.google?.connection_id ?? "loading");
     const sync = useSyncEmails();
+    useCalendarReconcile(Boolean(workspace.google?.calendar_connected), (updated, cancelled) => {
+        const parts = [];
+        if (updated) parts.push(plural(updated, "reunião atualizada", "reuniões atualizadas"));
+        if (cancelled) parts.push(plural(cancelled, "reunião excluída", "reuniões excluídas"));
+        toast("info", `Sincronizado com o Google Agenda: ${parts.join(" e ")}.`);
+    });
 
 
     const [tab, setTab] = useState<TabId>("overview");
@@ -189,7 +195,11 @@ function Panel({ google }: { google: ReturnType<typeof useGoogleConnect> }) {
             <ConversationView
                 messages={chat.messages}
                 thinking={chat.thinking}
+                restoring={chat.restoring}
                 onDraftState={chat.setDraftState}
+                onCancelState={chat.setCancelState}
+                onNote={chat.note}
+                onReset={() => void chat.reset()}
                 onReview={() => { setApprovalFilter("pending"); setTab("approvals"); }}
                 onSuggestion={(text) => {
                     setDraft(text);

@@ -1,7 +1,10 @@
 import axios, { isAxiosError } from "axios";
 import type {
     AgendaPage,
+    ChatHistory,
     ChatResponse,
+    ReconcileResult,
+    RecordOrigin,
     Dashboard,
     Meeting,
     MeetingPatch,
@@ -93,14 +96,25 @@ export const api = {
     setMeetingStatus: (
         id: string,
         status: Extract<RecordStatus, "pending" | "confirmed" | "cancelled" | "rejected">,
+        options: { attendees?: string[]; calendar_account?: string } = {},
     ) =>
         http
             .patch<{
                 id: string;
                 status: RecordStatus;
                 calendar_synced?: boolean;
-            }>(path("/api/events", id), { status })
+                calendar_account?: string;
+                invited?: string[];
+            }>(path("/api/events", id), { status, ...options }, { timeout: 45_000 })
             .then((r) => r.data),
+
+    origin: (kind: "meeting" | "deadline", id: string) =>
+        http
+            .get<RecordOrigin>(`${path(kind === "meeting" ? "/api/events" : "/api/tasks", id)}/origin`)
+            .then((r) => r.data),
+
+    reconcileCalendar: () =>
+        http.post<ReconcileResult>("/api/calendar/reconcile", null, { timeout: 60_000 }).then((r) => r.data),
 
     setTaskStatus: (
         id: string,
@@ -124,8 +138,16 @@ export const api = {
 
     addTask: (task: Task) => http.post("/api/tasks", task).then((r) => r.data),
 
-    chat: (message: string, history: string[] = []) =>
-        http.post<ChatResponse>("/api/chat", { message, history }, { timeout: 90_000 }).then((r) => r.data),
+    chat: (message: string, sessionId: string | null) =>
+        http
+            .post<ChatResponse>("/api/chat", { message, session_id: sessionId }, { timeout: 90_000 })
+            .then((r) => r.data),
+
+    chatHistory: (sessionId: string) =>
+        http.get<ChatHistory>(path("/api/chat", sessionId)).then((r) => r.data),
+
+    chatNote: (sessionId: string, text: string) =>
+        http.post(`${path("/api/chat", sessionId)}/notes`, { text }).then((r) => r.data),
 
     // Each thread goes through Gemini, so a scan can take minutes.
     syncEmails: (range: SyncRange) =>

@@ -12,8 +12,14 @@ function send(message: PanelMessage) {
     if (isEmbedded) window.parent.postMessage(message, HOST_ORIGIN);
 }
 
-export const notifyPendingCount = (count: number) =>
+export function notifyPendingCount(count: number) {
     send({ source: PANEL_SOURCE, type: "pending-count", count });
+    // No painel lateral (EV-11) não há botão flutuante: o contador vai para o ícone da extensão.
+    if (!isEmbedded && typeof chrome !== "undefined" && chrome.action?.setBadgeText) {
+        void chrome.action.setBadgeText({ text: count > 0 ? (count > 99 ? "99+" : String(count)) : "" });
+        void chrome.action.setBadgeBackgroundColor?.({ color: "#1a6fe0" });
+    }
+}
 
 export const requestClose = () => send({ source: PANEL_SOURCE, type: "close" });
 

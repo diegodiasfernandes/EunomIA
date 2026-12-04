@@ -66,7 +66,8 @@ def generate_natural_response(prompt: str) -> str:
     return text.strip()
 
 
-def generate_structured_response(prompt: str, response_structure: dict) -> dict:
+def generate_structured_response(prompt: str, response_structure: dict, attachments: list[dict] | None = None) -> dict:
+    """attachments: partes extras já preparadas ({"text": ...} ou {"inline_data": {...}})."""
     if not isinstance(response_structure, dict) or not response_structure:
         raise ValueError("response_structure deve ser um schema JSON não vazio.")
 
@@ -78,7 +79,7 @@ def generate_structured_response(prompt: str, response_structure: dict) -> dict:
     url = "https://generativelanguage.googleapis.com/v1beta/models/" + f"{model}:generateContent"
     body = json.dumps(
         {
-            "contents": [{"parts": [{"text": prompt}]}],
+            "contents": [{"parts": [{"text": prompt}, *(attachments or [])]}],
             "generationConfig": {
                 "responseMimeType": "application/json",
                 "responseSchema": response_structure,

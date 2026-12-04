@@ -34,6 +34,10 @@ class MeetingRecord(BaseModel):
     duplicate_candidates: list[dict] = Field(default_factory=list)
     review_only: bool = False
     inferred_fields: list[str] = Field(default_factory=list)
+    attendees: list[str] = Field(default_factory=list)
+    participant_candidates: list[dict] = Field(default_factory=list)
+    calendar_account: str = ""
+    has_origin: bool = False
     conflict: bool = False
     conflicts_with: list[MeetingConflict] = Field(default_factory=list)
 
@@ -53,3 +57,4 @@ class TaskDeadlineRecord(BaseModel):
     inbox_email: str = ""
     pending_action: Literal["update", "cancel"] | None = None
     previous_status: str | None = None
+    has_origin: bool = False

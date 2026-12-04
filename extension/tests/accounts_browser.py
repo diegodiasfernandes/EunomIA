@@ -27,8 +27,7 @@ window.addEventListener('load',async()=>{
   manage().click(); await wait(dialog);
   check(dialog().textContent.includes('Nome Real'),'Real profile name missing');
   check(dialog().textContent.includes('a@example.test'),'Email missing');
-  check(button('Adicionar nova conta').disabled,'Future account button enabled');
-  check(dialog().textContent.includes('Em breve'),'Future label missing');
+  check(button('Adicionar outra conta Google')&&!button('Adicionar outra conta Google').disabled,'Add-account action missing');
   dialog().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
   await wait(()=>!dialog());
   manage().click(); await wait(dialog);
@@ -49,7 +48,7 @@ window.addEventListener('load',async()=>{
   manage().click(); await wait(dialog);
   check(button('Conectar conta Google'),'Reconnect action missing');
   stats=await fetch('/stats').then(r=>r.json()); check(stats.attempts===2&&!stats.connected,'Backend result not reflected');
-  const result=document.createElement('pre');result.id='ui-check';result.textContent='PASS: open, real identity, disabled future button, Escape, backdrop, cancel, confirm, failure, retry, disconnected state, reconnect action';document.body.append(result);
+  const result=document.createElement('pre');result.id='ui-check';result.textContent='PASS: open, real identity, add-account action, Escape, backdrop, cancel, confirm, failure, retry, disconnected state, reconnect action';document.body.append(result);
  }catch(e){const result=document.createElement('pre');result.id='ui-check';result.textContent='FAIL: '+e.message;document.body.append(result)}
 });
 """

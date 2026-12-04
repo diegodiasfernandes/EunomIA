@@ -32,6 +32,10 @@ export interface Meeting {
     review_only?: boolean;
     duplicate_candidates?: { title: string; starts_at: string; ends_at: string; url?: string | null }[];
     inferred_fields: string[];
+    attendees?: string[];
+    participant_candidates?: ParticipantCandidate[];
+    calendar_account?: string;
+    has_origin?: boolean;
     conflict: boolean;
     conflicts_with: MeetingConflict[];
 }
@@ -50,6 +54,7 @@ export interface Task {
     source: RecordSource;
     pending_action: "update" | "cancel" | null;
     previous_status: RecordStatus | null;
+    has_origin?: boolean;
 }
 
 export interface TaskHistory extends Task {
@@ -91,6 +96,7 @@ export interface CalendarEvent {
     time_zone: string;
     url: string | null;
     account_email: string;
+    accounts?: string[];
 }
 
 export interface AgendaPage {
@@ -109,20 +115,90 @@ export type ApprovalItem =
     | { kind: "meeting"; record: Meeting }
     | { kind: "deadline"; record: Task };
 
-export type ChatResponse =
-    | { reply: string; action: null }
-    | {
-          reply: string;
-          action: "record_confirmation_required";
-          record_type: "meeting";
-          record: Meeting;
-      }
-    | {
-          reply: string;
-          action: "record_confirmation_required";
-          record_type: "deadline";
-          record: Task;
-      };
+export interface ParticipantCandidate {
+    email: string;
+    name: string;
+    role: "participant" | "cc" | "mentioned";
+    suggested: boolean;
+    reason: string;
+}
+
+export interface ChatEventRef {
+    ref: string;
+    title: string;
+    starts_at: string;
+    ends_at?: string;
+    status: string;
+    source: "eunomia" | "google";
+    all_day?: boolean;
+    url?: string | null;
+}
+
+export type ChatAction =
+    | null
+    | "record_confirmation_required"
+    | "record_added"
+    | "record_updated"
+    | "change_staged"
+    | "agenda"
+    | "cancel_confirmation_required"
+    | "note";
+
+export interface ChatResponse {
+    session_id: string;
+    new_session?: boolean;
+    reply: string;
+    action: ChatAction;
+    record_type?: "meeting" | "deadline";
+    record?: Meeting | Task;
+    events?: ChatEventRef[];
+}
+
+export interface ChatHistory {
+    session_id: string;
+    new_session: boolean;
+    messages: {
+        role: "user" | "assistant";
+        text: string;
+        payload: Partial<ChatResponse>;
+        created_at: string;
+    }[];
+}
+
+export interface TimelineEntry {
+    message_id: string;
+    author: string;
+    action: "proposal" | "counterproposal" | "confirmation" | "reschedule" | "cancellation" | "information";
+    summary: string;
+    received_at: string | null;
+    subject?: string;
+}
+
+export interface RecordOrigin {
+    record_type: "meeting" | "deadline";
+    gmail_url: string | null;
+    mailbox: string;
+    timeline: TimelineEntry[];
+    timeline_source: "ai" | "messages";
+    messages: { sender: string; received_at: string; subject: string; snippet: string }[];
+    attachments: {
+        filename: string;
+        mime_type: string;
+        size: number;
+        analysis: "analyzed" | "unsupported" | "too_large" | "unreadable" | "skipped_limit" | null;
+        received_at: string;
+        sender: string;
+        url: string | null;
+    }[];
+    drive_links: string[];
+}
+
+export interface ReconcileResult {
+    checked: number;
+    updated: number;
+    cancelled: number;
+    errors: number;
+}
 
 export interface SyncRange {
     email_since: string;
