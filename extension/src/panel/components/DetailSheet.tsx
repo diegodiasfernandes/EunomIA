@@ -162,6 +162,11 @@ export function DetailSheet({
                                     </Row>
                                 </>
                             )}
+                            {item.record.inbox_email && (
+                                <Row icon={EnvelopeSimpleIcon} label="Caixa de entrada">
+                                    {item.record.inbox_email.split(",").join(", ")}
+                                </Row>
+                            )}
                             <Row
                                 icon={EnvelopeSimpleIcon}
                                 label={people.length > 1 ? "Remetentes" : "Origem"}

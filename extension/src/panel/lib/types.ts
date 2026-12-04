@@ -21,6 +21,7 @@ export interface Meeting {
     source: RecordSource;
     location: string | null;
     sender: string;
+    inbox_email: string;
     pending_action: "update" | "cancel" | null;
     previous_status: RecordStatus | null;
     link: string | null;
@@ -44,6 +45,7 @@ export interface Task {
     deadline_reference: string | null;
     inferred_fields: string[];
     sender: string;
+    inbox_email: string;
     status: RecordStatus;
     source: RecordSource;
     pending_action: "update" | "cancel" | null;
@@ -62,6 +64,14 @@ export interface GoogleStatus {
     agenda_connected?: boolean;
     name?: string | null;
     connection_id?: string;
+    accounts?: {
+        email: string;
+        name: string | null;
+        connection_id: string;
+        calendar_connected: boolean;
+        agenda_connected: boolean;
+        tasks_connected: boolean;
+    }[];
 }
 
 export interface CalendarEvent {
@@ -80,6 +90,7 @@ export interface CalendarEvent {
     calendar_name: string;
     time_zone: string;
     url: string | null;
+    account_email: string;
 }
 
 export interface AgendaPage {
@@ -121,6 +132,7 @@ export interface SyncRange {
 export interface SyncResult {
     emails: number;
     threads?: number;
+    accounts_scanned?: number;
     diagnostics?: { scan_id: string; counts: Record<string, number> };
     email_threads_with_events: number;
     pending_items: number;

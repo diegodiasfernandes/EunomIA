@@ -39,7 +39,7 @@ class EmailScanTests(unittest.TestCase):
                                    "snippet": "", "body": "Vamos alinhar o Projeto Atlas."}]}
         patch("app.google_integration.google_credentials", return_value=MagicMock()).start()
         patch("app.google_integration.build").start()
-        patch("app.google_integration.load_threads", return_value=self.threads).start()
+        self.load_threads = patch("app.google_integration.load_threads", return_value=self.threads).start()
         self.model = patch("app.google_integration.generate_structured_response").start()
         self.calendar = patch("app.google_integration.CalendarLookup").start().return_value
         self.calendar.matching.return_value = False
@@ -303,6 +303,31 @@ class EmailScanTests(unittest.TestCase):
         self.assertEqual(calls[0].kwargs["calendar_uid"],"private-uid")
         self.assertIsNone(calls[1].kwargs["calendar_uid"])
 
+    def test_multiple_inboxes_use_same_range_and_label_deduplicated_meeting(self):
+        with connect() as connection:
+            for email in ("a@example.test", "b@example.test"):
+                connection.execute(
+                    "INSERT INTO integrations(name,credentials_json,account_email,account_name,connection_id) VALUES (?,?,?,?,?)",
+                    ("google:" + email, "{}", email, email, email),
+                )
+        self.model.return_value = {"records": [meeting()]}
+        result = sync_google(date(2026, 11, 1), date(2026, 11, 5))
+
+        self.assertEqual(result["accounts_scanned"], 2)
+        self.assertEqual(result["pending_items"], 1)
+        self.assertEqual(result["diagnostics"]["counts"]["identified_meetings"], 2)
+        self.assertEqual(
+            [call.args[1:] for call in self.load_threads.call_args_list],
+            [(date(2026, 11, 1), date(2026, 11, 5))] * 2,
+        )
+        rows = self.events()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["inbox_email"], "a@example.test,b@example.test")
+        with connect() as connection:
+            thread_ids = [row["thread_id"] for row in connection.execute("SELECT thread_id FROM email_scan_state ORDER BY thread_id")]
+        self.assertEqual(len(thread_ids), 2)
+        self.assertNotEqual(thread_ids[0], thread_ids[1])
+
 
 class GmailContextTests(unittest.TestCase):
     def test_paginated_search_loads_complete_thread_including_messages_outside_period(self):
@@ -375,6 +400,43 @@ class GmailContextTests(unittest.TestCase):
     def test_all_day_confirmation_uses_date_fields_in_google(self):
         service=MagicMock()
         service.events.return_value.insert.return_value.execute.return_value={"id":"all-day"}
-        with patch("app.google_integration.google_credentials",return_value=object()),patch("app.google_integration.integration_status",return_value={"calendar_connected":True}),patch("app.google_integration.build",return_value=service):
+        credentials=MagicMock()
+        credentials.has_scopes.return_value=True
+        with patch("app.google_integration.google_credentials",return_value=credentials),patch("app.google_integration.google_account_entries",return_value=[]),patch("app.google_integration.build",return_value=service):
             create_calendar_event(title="Atlas",description="",starts_at=datetime(2026,11,5,tzinfo=scan_timezone()),ends_at=datetime(2026,11,6,tzinfo=scan_timezone()),location="",all_day=True)
         self.assertEqual(service.events.return_value.insert.call_args.kwargs["body"]["start"],{"date":"2026-11-05"})
+
+    def test_calendar_creation_targets_each_authorized_google_account(self):
+        service = MagicMock()
+        service.events.return_value.insert.return_value.execute.side_effect = [
+            {"id": "event-a"}, {"id": "event-b"},
+        ]
+        credentials = [MagicMock(), MagicMock()]
+        for item in credentials:
+            item.has_scopes.return_value = True
+        with (
+            patch("app.google_integration.google_account_entries", return_value=[
+                {"account_email": "a@example.test"}, {"account_email": "b@example.test"},
+            ]),
+            patch("app.google_integration.google_credentials", side_effect=credentials),
+            patch("app.google_integration.build", return_value=service),
+        ):
+            result = create_calendar_event(
+                title="Atlas", description="", starts_at=datetime(2026, 11, 5, tzinfo=scan_timezone()),
+                ends_at=datetime(2026, 11, 5, 1, tzinfo=scan_timezone()), location="",
+            )
+        self.assertEqual(result, {"a@example.test": "event-a", "b@example.test": "event-b"})
+        self.assertEqual(service.events.return_value.insert.call_count, 2)
+
+    def test_calendar_creation_without_accounts_keeps_local_confirmation_available(self):
+        with (
+            patch("app.google_integration.google_account_entries", return_value=[]),
+            patch("app.google_integration.google_credentials", return_value=None),
+            patch("app.google_integration.build") as build,
+        ):
+            result = create_calendar_event(
+                title="Atlas", description="", starts_at=datetime(2026, 11, 5, tzinfo=scan_timezone()),
+                ends_at=datetime(2026, 11, 5, 1, tzinfo=scan_timezone()), location="",
+            )
+        self.assertIsNone(result)
+        build.assert_not_called()

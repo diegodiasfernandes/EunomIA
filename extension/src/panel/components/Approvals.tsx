@@ -80,6 +80,11 @@ function ApprovalCard({
                     </span>
                 </div>
             )}
+            {item.record.inbox_email && (
+                <p className="mt-2 truncate text-[11.5px] text-ink-3">
+                    Caixa de entrada: {item.record.inbox_email.split(",").join(", ")}
+                </p>
+            )}
 
             {isMeeting && <ConflictNote meeting={item.record} className="mt-3" />}
             <Assumptions items={item.record.inferred_fields} className="mt-3" />

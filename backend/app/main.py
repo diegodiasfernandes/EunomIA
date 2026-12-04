@@ -28,6 +28,7 @@ from .google_integration import (
     delete_calendar_event,
     finish_oauth,
     integration_status,
+    google_account_entries,
     sync_google,
     update_calendar_event,
 )
@@ -140,7 +141,7 @@ def dashboard():
         tasks = connection.execute(
             """
             SELECT id, title, description, responsible, due_at,
-                   deadline_reference, inferred_fields, sender, status, source,
+                   deadline_reference, inferred_fields, sender, inbox_email, status, source,
                    pending_action, pending_payload, previous_status
             FROM tasks
             WHERE user_id = 'demo' AND status IN ('pending', 'detected')
@@ -164,7 +165,7 @@ def task_history():
         rows = connection.execute(
             """
             SELECT id, title, description, responsible, due_at,
-                   deadline_reference, inferred_fields, sender, status, source,
+                   deadline_reference, inferred_fields, sender, inbox_email, status, source,
                    provider_id
             FROM tasks
             WHERE user_id = 'demo'
@@ -198,6 +199,7 @@ def events():
             """
             SELECT id, title, description, starts_at, ends_at, location,
                    sender, status, source, provider_id, inferred_fields,
+                   inbox_email,
                    pending_action, pending_payload, previous_status, all_day,
                    participants_json, duplicate_candidates_json, review_only
             FROM events
@@ -215,6 +217,7 @@ def events():
             ends_at=(json.loads(row["pending_payload"])["ends_at"] if row["pending_action"] == "update" else row["ends_at"]),
             location=((json.loads(row["pending_payload"])["location"] if row["pending_action"] == "update" else row["location"]) or None),
             sender=row["sender"] or "",
+            inbox_email=row["inbox_email"] or "",
             status=row["status"],
             source=row["source"],
             pending_action=row["pending_action"],
@@ -267,7 +270,18 @@ def review_event(event_id: UUID, request: EventReviewRequest):
                 if request.status != "cancelled":
                     raise HTTPException(status_code=422, detail="Confirme o cancelamento explicitamente.")
                 try:
-                    delete_calendar_event(staged["provider_id"], **({"calendar_id": staged["provider_calendar_id"]} if staged["provider_calendar_id"] != "primary" else {}))
+                    links = connection.execute(
+                        "SELECT account_email, provider_id, calendar_id FROM event_calendar_links WHERE event_id=?",
+                        (str(event_id),),
+                    ).fetchall()
+                    if links:
+                        for link in links:
+                            delete_calendar_event(
+                                link["provider_id"], link["calendar_id"],
+                                account_email=link["account_email"],
+                            )
+                    else:
+                        delete_calendar_event(staged["provider_id"], **({"calendar_id": staged["provider_calendar_id"]} if staged["provider_calendar_id"] != "primary" else {}))
                 except (HttpError, GoogleAuthError, OSError) as error:
                     raise HTTPException(status_code=502, detail=f"Não foi possível cancelar no Google Calendar: {error}") from error
                 connection.execute(
@@ -279,13 +293,21 @@ def review_event(event_id: UUID, request: EventReviewRequest):
                 return {"id": str(event_id), "status": "cancelled", "calendar_synced": bool(staged["provider_id"])}
             payload = json.loads(staged["pending_payload"])
             try:
-                update_calendar_event(
-                    staged["provider_id"], title=payload["title"],
-                    description=payload["description"], starts_at=datetime.fromisoformat(payload["starts_at"]),
-                    ends_at=datetime.fromisoformat(payload["ends_at"]), location=payload["location"],
-                    all_day=bool(payload.get("all_day", staged["all_day"])),
-                    calendar_id=staged["provider_calendar_id"],
-                )
+                links = connection.execute(
+                    "SELECT account_email, provider_id, calendar_id FROM event_calendar_links WHERE event_id=?",
+                    (str(event_id),),
+                ).fetchall()
+                targets = links or [None]
+                for link in targets:
+                    update_calendar_event(
+                        link["provider_id"] if link else staged["provider_id"],
+                        title=payload["title"], description=payload["description"],
+                        starts_at=datetime.fromisoformat(payload["starts_at"]),
+                        ends_at=datetime.fromisoformat(payload["ends_at"]), location=payload["location"],
+                        all_day=bool(payload.get("all_day", staged["all_day"])),
+                        calendar_id=link["calendar_id"] if link else staged["provider_calendar_id"],
+                        **({"account_email": link["account_email"]} if link else {}),
+                    )
             except (HttpError, GoogleAuthError, OSError) as error:
                 raise HTTPException(status_code=502, detail=f"Não foi possível atualizar o Google Calendar: {error}") from error
             connection.execute(
@@ -386,12 +408,23 @@ def review_event(event_id: UUID, request: EventReviewRequest):
             if event is not None:
                 if event["provider_id"]:
                     try:
-                        delete_calendar_event(
-                            event["provider_id"],
-                            **({"calendar_id": event["provider_calendar_id"]}
-                               if event["provider_calendar_id"] != "primary" else {}),
-                        )
-                    except (HttpError, GoogleAuthError, OSError) as error:
+                        links = connection.execute(
+                            "SELECT account_email, provider_id, calendar_id FROM event_calendar_links WHERE event_id=?",
+                            (str(event_id),),
+                        ).fetchall()
+                        if links:
+                            for link in links:
+                                delete_calendar_event(
+                                    link["provider_id"], link["calendar_id"],
+                                    account_email=link["account_email"],
+                                )
+                        else:
+                            delete_calendar_event(
+                                event["provider_id"],
+                                **({"calendar_id": event["provider_calendar_id"]}
+                                   if event["provider_calendar_id"] != "primary" else {}),
+                            )
+                    except (HttpError, GoogleAuthError, OSError, RuntimeError) as error:
                         raise HTTPException(
                             status_code=502,
                             detail=f"Não foi possível cancelar no Google Calendar: {error}",
@@ -450,7 +483,7 @@ def review_event(event_id: UUID, request: EventReviewRequest):
                 )
 
             try:
-                calendar_event_id = create_calendar_event(
+                created_events = create_calendar_event(
                     title=event["title"],
                     description=event["description"],
                     starts_at=datetime.fromisoformat(event["starts_at"]),
@@ -460,11 +493,20 @@ def review_event(event_id: UUID, request: EventReviewRequest):
                 )
             except ValueError as error:
                 raise HTTPException(status_code=400, detail=str(error)) from error
-            except (HttpError, GoogleAuthError, OSError) as error:
+            except (HttpError, GoogleAuthError, OSError, RuntimeError) as error:
                 raise HTTPException(
                     status_code=502,
                     detail=f"Não foi possível criar o evento no Google Calendar: {error}",
                 ) from error
+            account_event_ids = (
+                created_events if isinstance(created_events, dict)
+                else ({google_account_entries()[0]["account_email"]: created_events}
+                      if created_events and google_account_entries() else {})
+            )
+            calendar_event_id = (
+                next(iter(account_event_ids.values()))
+                if account_event_ids else created_events if isinstance(created_events, str) else None
+            )
 
             result = connection.execute(
                 """
@@ -480,8 +522,20 @@ def review_event(event_id: UUID, request: EventReviewRequest):
                     str(event_id),
                 ),
             )
+            if result.rowcount:
+                for email, provider_id in account_event_ids.items():
+                    connection.execute(
+                        "INSERT OR REPLACE INTO event_calendar_links(event_id, account_email, provider_id, calendar_id) VALUES (?, ?, ?, 'primary')",
+                        (str(event_id), email, provider_id),
+                    )
             if result.rowcount == 0:
-                if calendar_event_id:
+                if account_event_ids:
+                    for email, provider_id in account_event_ids.items():
+                        try:
+                            delete_calendar_event(provider_id, account_email=email)
+                        except (HttpError, GoogleAuthError, OSError):
+                            pass
+                elif calendar_event_id:
                     try:
                         delete_calendar_event(calendar_event_id)
                     except (HttpError, GoogleAuthError, OSError):

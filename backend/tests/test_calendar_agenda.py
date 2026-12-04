@@ -22,6 +22,7 @@ class CalendarAgendaTests(unittest.TestCase):
         self.clock.now.return_value = datetime(2026, 11, 5, 12, tzinfo=TZ)
         self.creds = patch("app.calendar_agenda.google_credentials").start()
         self.creds.return_value.has_scopes.return_value = True
+        self.accounts = patch("app.calendar_agenda.google_account_entries", return_value=[]).start()
         self.service = patch("app.calendar_agenda.build").start().return_value
         self.connection = patch("app.calendar_agenda.connect").start().return_value.__enter__.return_value
         self.connection.execute.return_value.fetchall.return_value = []
@@ -84,6 +85,20 @@ class CalendarAgendaTests(unittest.TestCase):
         self.assertEqual(calls[0].kwargs["timeMin"], "2026-11-05T00:00:00-03:00")
         self.assertTrue(calls[0].kwargs["singleEvents"])
         self.assertFalse(calls[0].kwargs["showDeleted"])
+
+    def test_agenda_reads_each_connected_google_account(self):
+        self.accounts.return_value = [
+            {"account_email": "a@example.test"},
+            {"account_email": "b@example.test"},
+        ]
+        self.events([remote_event("same")])
+        result = list_agenda()["events"]
+        self.assertEqual(len(result), 2)
+        self.assertEqual(
+            {event["account_email"] for event in result},
+            {"a@example.test", "b@example.test"},
+        )
+        self.assertEqual(len({event["id"] for event in result}), 2)
 
     def test_all_day_dates_sorting_and_past_filter(self):
         self.events([
@@ -156,7 +171,13 @@ class CalendarAgendaTests(unittest.TestCase):
             patch("app.google_integration.connect") as db,
             patch("app.google_integration.Credentials.from_authorized_user_info") as credentials,
         ):
-            db.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = row
+            db_connection = db.return_value.__enter__.return_value
+            db_connection.execute.return_value.fetchone.return_value = {
+                **row, "name": "google", "connection_id": "legacy-id", "account_name": "Google",
+            }
+            db_connection.execute.return_value.fetchall.return_value = [
+                {"name": "google", "connection_id": "legacy-id", "account_name": "Google", **row}
+            ]
             credentials.return_value.expired = False
             google_credentials()
             credentials.assert_called_once_with({"scopes": old_scopes})
@@ -164,6 +185,9 @@ class CalendarAgendaTests(unittest.TestCase):
             row["credentials_json"] = json.dumps({"scopes": old_scopes + [
                 "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
             ]})
+            db_connection.execute.return_value.fetchall.return_value = [
+                {"name": "google", "connection_id": "legacy-id", "account_name": "Google", **row}
+            ]
             self.assertTrue(integration_status()["agenda_connected"])
 
     def test_endpoint_returns_auth_error_and_safe_provider_error(self):

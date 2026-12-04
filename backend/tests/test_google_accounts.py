@@ -129,16 +129,55 @@ class GoogleAccountsTests(unittest.TestCase):
             self.assertEqual(self.client.post("/api/integrations/google/disconnect",json={"expected_email":"b@example.test","confirmed":True}).status_code,409)
         revoke.assert_not_called()
 
-    def test_cannot_replace_active_account_and_pending_oauth_is_invalidated(self):
+    def test_can_add_an_account_without_switching_the_shared_workspace(self):
         self.authorize("a@example.test")
-        with self.assertRaises(ValueError):
-            self.authorize("b@example.test")
+        ids = self.add_records("Conta A")
+        self.authorize("b@example.test")
         self.assertEqual(integration_status()["email"],"a@example.test")
+        self.assertEqual(
+            {account["email"] for account in integration_status()["accounts"]},
+            {"a@example.test", "b@example.test"},
+        )
+        self.assertEqual(
+            [event["title"] for event in self.client.get("/api/events").json()["events"]],
+            ["Conta A"],
+        )
+        self.assertIsNotNone(ids[0])
         with patch("app.google_accounts.revoke_token"):
             disconnect_google("a@example.test")
-        with self.assertRaises(ValueError):
-            finish_oauth("http://localhost/callback", "old-state")
+        self.assertEqual([account["email"] for account in integration_status()["accounts"]], ["b@example.test"])
+        self.assertEqual(len(self.client.get("/api/events").json()["events"]), 1)
 
+    def test_confirmed_meeting_is_linked_to_every_connected_calendar(self):
+        self.authorize("a@example.test")
+        self.authorize("b@example.test")
+        event_id = str(uuid4())
+        with connect() as connection:
+            connection.execute(
+                """INSERT INTO events(
+                    id,user_id,title,description,starts_at,ends_at,status,source,updated_at
+                ) VALUES (?,'demo','Reunião compartilhada','','2031-05-14T10:00:00-03:00',
+                    '2031-05-14T11:00:00-03:00','pending','manual','2031-05-01')""",
+                (event_id,),
+            )
+        with patch("app.main.create_calendar_event", return_value={
+            "a@example.test": "calendar-a", "b@example.test": "calendar-b",
+        }):
+            response = self.client.patch(f"/api/events/{event_id}", json={"status": "confirmed"})
+        self.assertEqual(response.status_code, 200)
+        with connect() as connection:
+            links = connection.execute(
+                "SELECT account_email, provider_id FROM event_calendar_links WHERE event_id=? ORDER BY account_email",
+                (event_id,),
+            ).fetchall()
+        self.assertEqual(
+            [(row["account_email"], row["provider_id"]) for row in links],
+            [("a@example.test", "calendar-a"), ("b@example.test", "calendar-b")],
+        )
+        with patch("app.main.delete_calendar_event") as delete:
+            cancelled = self.client.patch(f"/api/events/{event_id}", json={"status": "cancelled"})
+        self.assertEqual(cancelled.status_code, 200)
+        self.assertEqual(delete.call_count, 2)
     def test_profile_session_persistence_and_stale_request_protection(self):
         self.authorize("a@example.test","Nome verdadeiro")
         first = integration_status()

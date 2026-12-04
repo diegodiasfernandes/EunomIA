@@ -14,10 +14,13 @@ export function Header({
     onScan: () => void;
     onAccounts: () => void;
 }) {
+    const accountCount = google?.accounts?.length ?? 0;
     const subtitle = !google
         ? "Assistente de agenda"
         : google.connected
-          ? (google.email ?? "Conta Google conectada")
+          ? accountCount > 1
+            ? `${google.email ?? "Google"} +${accountCount - 1} ${accountCount === 2 ? "conta" : "contas"}`
+            : (google.email ?? "Conta Google conectada")
           : "Nenhuma conta Google conectada";
 
     return (

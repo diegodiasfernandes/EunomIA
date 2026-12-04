@@ -23,6 +23,7 @@ class MeetingRecord(BaseModel):
     source: str
     location: str | None = None
     sender: str = ""
+    inbox_email: str = ""
     pending_action: Literal["update", "cancel"] | None = None
     previous_status: str | None = None
     link: str | None = None
@@ -49,5 +50,6 @@ class TaskDeadlineRecord(BaseModel):
     event_id: str | None = None
     inferred_fields: list[str] = Field(default_factory=list)
     sender: str = ""
+    inbox_email: str = ""
     pending_action: Literal["update", "cancel"] | None = None
     previous_status: str | None = None

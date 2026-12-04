@@ -131,6 +131,14 @@ def initialize_database():
                 account_email TEXT NOT NULL DEFAULT ''
             );
 
+            CREATE TABLE IF NOT EXISTS event_calendar_links (
+                event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+                account_email TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                calendar_id TEXT NOT NULL DEFAULT 'primary',
+                PRIMARY KEY(event_id, account_email)
+            );
+
             CREATE TABLE IF NOT EXISTS oauth_states (
                 state TEXT PRIMARY KEY,
                 created_at TEXT NOT NULL,
@@ -237,6 +245,22 @@ def initialize_database():
         for column in ("pending_action", "pending_payload", "previous_status"):
             if column not in event_columns:
                 connection.execute(f"ALTER TABLE events ADD COLUMN {column} TEXT")
+        if "inbox_email" not in event_columns:
+            connection.execute("ALTER TABLE events ADD COLUMN inbox_email TEXT NOT NULL DEFAULT ''")
+
+        task_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(tasks)")
+        }
+        if "inbox_email" not in task_columns:
+            connection.execute("ALTER TABLE tasks ADD COLUMN inbox_email TEXT NOT NULL DEFAULT ''")
+
+        connection.execute(
+            """INSERT OR IGNORE INTO event_calendar_links(event_id, account_email, provider_id, calendar_id)
+               SELECT events.id, integrations.account_email, events.provider_id,
+                      COALESCE(events.provider_calendar_id, 'primary')
+               FROM events JOIN integrations ON integrations.name='google'
+               WHERE events.provider_id IS NOT NULL"""
+        )
 
         connection.execute(
             """

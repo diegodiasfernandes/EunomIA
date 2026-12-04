@@ -13,6 +13,18 @@ account_lock = RLock()
 expected_connection = ContextVar("expected_connection", default=None)
 
 
+def connection_token(connection) -> str:
+    rows = connection.execute(
+        "SELECT connection_id FROM integrations WHERE name='google' OR name LIKE 'google:%' ORDER BY name"
+    ).fetchall()
+    ids = sorted(row["connection_id"] or "legacy" for row in rows)
+    if not ids:
+        return "offline"
+    if len(ids) == 1:
+        return ids[0]
+    return "multi:" + sha256("|".join(ids).encode()).hexdigest()
+
+
 def account_operation(function):
     @wraps(function)
     def guarded(*args, **kwargs):
@@ -21,10 +33,7 @@ def account_operation(function):
             expected = expected_connection.get()
             if expected is not None:
                 with connect() as connection:
-                    row = connection.execute(
-                        "SELECT connection_id FROM integrations WHERE name='google'"
-                    ).fetchone()
-                actual = row["connection_id"] if row else "offline"
+                    actual = connection_token(connection)
                 if expected != (actual or "legacy"):
                     raise HTTPException(status_code=409, detail="A conta conectada mudou. Atualize o painel antes de continuar.")
             return function(*args, **kwargs)

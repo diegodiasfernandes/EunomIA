@@ -115,11 +115,11 @@ O teste usa Chrome headless com perfil temporário e API simulada local: verific
 
 Clique no avatar ou no e-mail do cabeçalho para abrir **Contas conectadas**. **Desconectar** pede confirmação antes de chamar `POST /api/integrations/google/disconnect` com `expected_email` e `confirmed: true`. O backend revoga a autorização no Google, remove os tokens locais e invalida tentativas OAuth pendentes. Se a revogação falhar, retorna erro e preserva a conexão local para nova tentativa. Eventos, e-mails e tarefas no Google não são apagados; as credenciais OAuth da aplicação permanecem intactas.
 
-Os registros locais da conta desconectada são preservados em um espaço arquivado por conta. Ao conectar a mesma conta, seus registros voltam ao espaço ativo; outra conta recebe somente os próprios registros. Dados locais anteriores à primeira conexão permanecem arquivados separadamente. A aplicação continua com uma única conta ativa; **Adicionar nova conta — Em breve** permanece desabilitado.
+É possível conectar várias contas Google pelo botão **Adicionar outra conta Google**. A varredura aplica o mesmo intervalo selecionado a todas as caixas de entrada; mensagens e sugestões são identificadas pela conta de origem. Reuniões confirmadas são criadas no calendário principal de cada conta conectada e autorizada. Desconectar uma conta não remove as outras nem apaga eventos, mensagens ou tarefas no Google.
 
-O status retornado por `/api/integrations/google/status` e `/api/dashboard` inclui nome e identificador da conexão, sem tokens. O nome real é obtido do Google durante a autorização com a permissão `userinfo.profile`; conexões anteriores podem precisar de nova autorização para fornecê-lo. Sem nome disponível, o painel usa “Conta Google” e o e-mail real. O OAuth permite escolher a conta com `consent select_account`.
+O status retornado por `/api/integrations/google/status` e `/api/dashboard` inclui a lista de contas e identificadores de conexão, sem tokens. O nome real é obtido do Google durante a autorização com a permissão `userinfo.profile`; conexões anteriores podem precisar de nova autorização para fornecê-lo. Sem nome disponível, o painel usa “Conta Google” e o e-mail real. O OAuth permite escolher a conta com `consent select_account`.
 
-O painel separa caches por conexão e reinicia conversas e detalhes em memória ao trocar de conta. Solicitações antigas com `X-Eunomia-Connection` incompatível são rejeitadas, evitando aplicar ações à conta seguinte. No backend local, mantenha uma única instância/worker do Uvicorn: as operações da conta e as requisições são serializadas para evitar troca durante uma sincronização em andamento.
+Os registros locais pertencem ao workspace compartilhado das contas conectadas; a caixa de entrada de origem é preservada nas sugestões e aprovações. Solicitações feitas com uma lista de conexões desatualizada são rejeitadas. No backend local, mantenha uma única instância/worker do Uvicorn: operações de conta e requisições são serializadas para evitar alterações durante uma sincronização em andamento.
 
 ## Google OAuth
 
@@ -127,7 +127,7 @@ O painel separa caches por conexão e reinicia conversas e detalhes em memória 
 2. Crie um OAuth Client ID do tipo **Web application**.
 3. Cadastre `http://localhost:8000/api/integrations/google/callback` como URI de redirecionamento autorizada.
 4. Informe `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` no `backend/.env`.
-5. Reinicie a API e autorize a conta pelo endpoint `/api/integrations/google/auth`. A varredura acessa o Gmail e exige `GEMINI_API_KEY` para identificar compromissos nas mensagens. Ao confirmar uma reunião ou prazo pendente, a EunomIA cria, respectivamente, um evento no calendário principal ou uma tarefa na lista padrão do Google Tasks. Contas já conectadas devem ser reconectadas para conceder a permissão do Google Tasks.
+5. Reinicie a API e autorize as contas pelo endpoint `/api/integrations/google/auth` ou pelo painel. A varredura acessa cada Gmail conectado e exige `GEMINI_API_KEY` para identificar compromissos nas mensagens. Ao confirmar uma reunião, a EunomIA cria um evento nos calendários principais de todas as contas conectadas; ao confirmar um prazo, cria uma tarefa na lista padrão do Google Tasks. Contas já conectadas devem ser reconectadas para conceder permissões novas.
 
 O callback HTTP é permitido apenas para endereços locais (`localhost`, `127.0.0.1` ou `::1`) durante o desenvolvimento; ambientes de produção devem usar HTTPS.
 

@@ -37,20 +37,50 @@ def revoke_token(token: str):
 @account_operation
 def disconnect_google(expected_email: str) -> dict:
     with connect() as connection:
-        row = connection.execute("SELECT * FROM integrations WHERE name='google'").fetchone()
+        row = connection.execute(
+            "SELECT * FROM integrations WHERE lower(account_email)=lower(?)",
+            (expected_email,),
+        ).fetchone()
         if not row:
-            connection.execute("DELETE FROM oauth_states")
-            return {"connected": False, "revoked": False}
-        email = row["account_email"]
-        if email.strip().casefold() != expected_email.strip().casefold():
+            exists = connection.execute(
+                "SELECT 1 FROM integrations WHERE name='google' OR name LIKE 'google:%' LIMIT 1"
+            ).fetchone()
+            if not exists:
+                connection.execute("DELETE FROM oauth_states")
+                return {"connected": False, "revoked": False}
             raise AccountChangedError("A conta conectada mudou. Atualize o painel e confirme novamente.")
+        email = row["account_email"]
         credentials = json.loads(row["credentials_json"])
         if not isinstance(credentials, dict):
             raise ValueError("A autorização armazenada é inválida. A desconexão não foi concluída.")
         token = credentials.get("refresh_token") or credentials.get("token")
         if token:
             revoke_token(token)
-        archive_workspace(connection, email)
-        connection.execute("DELETE FROM integrations WHERE name='google'")
+        connection.execute("DELETE FROM integrations WHERE name=?", (row["name"],))
+        remaining = connection.execute(
+            "SELECT 1 FROM integrations WHERE name='google' OR name LIKE 'google:%' LIMIT 1"
+        ).fetchone()
+        if not remaining:
+            archive_workspace(connection, email)
+        else:
+            linked_events = [
+                row["event_id"] for row in connection.execute(
+                    "SELECT event_id FROM event_calendar_links WHERE lower(account_email)=lower(?)",
+                    (email,),
+                ).fetchall()
+            ]
+            connection.execute(
+                "DELETE FROM event_calendar_links WHERE lower(account_email)=lower(?)",
+                (email,),
+            )
+            for event_id in linked_events:
+                link = connection.execute(
+                    "SELECT provider_id, calendar_id FROM event_calendar_links WHERE event_id=? ORDER BY account_email LIMIT 1",
+                    (event_id,),
+                ).fetchone()
+                connection.execute(
+                    "UPDATE events SET provider_id=?, provider_calendar_id=? WHERE id=?",
+                    (link["provider_id"], link["calendar_id"], event_id) if link else (None, "primary", event_id),
+                )
         connection.execute("DELETE FROM oauth_states")
-    return {"connected": False, "revoked": bool(token)}
+    return {"connected": bool(remaining), "revoked": bool(token)}

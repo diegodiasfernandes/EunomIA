@@ -15,9 +15,9 @@ import { Tabs, type TabId } from "./components/Tabs";
 import { ToastProvider, useToast } from "./components/Toast";
 import { plural } from "./lib/format";
 import { notifyPendingCount, onHostMessage, requestClose } from "./lib/host";
-import { queryKeys, useDashboard, useSyncEmails, useWorkspace } from "./lib/queries";
+import { useDashboard, useSyncEmails, useWorkspace } from "./lib/queries";
 import { api } from "./lib/api";
-import type { ApprovalItem, Dashboard, Meeting, SyncRange, SyncResult } from "./lib/types";
+import type { ApprovalItem, Meeting, SyncRange, SyncResult } from "./lib/types";
 import { useChatSession } from "./lib/useChatSession";
 import { useGoogleConnect } from "./lib/useGoogleConnect";
 
@@ -57,16 +57,11 @@ function Panel({ google }: { google: ReturnType<typeof useGoogleConnect> }) {
     const mainRef = useRef<HTMLElement>(null);
 
     const disconnect = useMutation({
-        mutationFn: () => api.disconnectGoogle(workspace.google?.email ?? ""),
-        onSuccess: async () => {
-            await client.cancelQueries();
-            client.removeQueries({ predicate: (query) => query.queryKey[0] !== "dashboard" });
-            client.setQueryData<Dashboard>(queryKeys.dashboard, {
-                tasks: [], google: { connected: false, email: null, name: null,
-                    connection_id: "offline", calendar_connected: false, tasks_connected: false, agenda_connected: false },
-            });
-            void client.invalidateQueries({ queryKey: queryKeys.dashboard });
-            toast("ok", "Conta Google desconectada.");
+        mutationFn: (email: string) => api.disconnectGoogle(email),
+        onSuccess: async (result) => {
+            await client.invalidateQueries();
+            setAccountsOpen(false);
+            toast("ok", result.connected ? "Conta Google desconectada." : "Todas as contas Google foram desconectadas.");
         },
     });
 
@@ -272,7 +267,7 @@ function Panel({ google }: { google: ReturnType<typeof useGoogleConnect> }) {
                     google={workspace.google}
                     pending={disconnect.isPending}
                     error={disconnect.error?.message ?? null}
-                    onDisconnect={() => disconnect.mutate()}
+                    onDisconnect={(email) => disconnect.mutate(email)}
                     onConnect={() => { setAccountsOpen(false); void google.connect(); }}
                     onClose={() => setAccountsOpen(false)}
                 />}

@@ -31,6 +31,19 @@ SCOPES = [
 USER_ID = "demo"
 
 
+def _integration_name(email: str) -> str:
+    return "google:" + email.strip().casefold()
+
+
+def google_account_entries() -> list[dict]:
+    with connect() as connection:
+        return [
+            dict(row) for row in connection.execute(
+                "SELECT name, account_email FROM integrations WHERE name='google' OR name LIKE 'google:%' ORDER BY account_email COLLATE NOCASE"
+            ).fetchall()
+        ]
+
+
 class GoogleReauthorizationRequired(GoogleAuthError):
     pass
 
@@ -326,34 +339,41 @@ def finish_oauth(authorization_response: str, state: str) -> str:
         pass  # Existing accounts may not have authorized profile information yet.
 
     with connect() as connection:
-        current = connection.execute("SELECT account_email FROM integrations WHERE name='google'").fetchone()
-        if current and current["account_email"].casefold() != account_email.casefold():
-            raise ValueError("Desconecte a conta atual antes de conectar outra conta Google.")
+        current = connection.execute(
+            "SELECT name FROM integrations WHERE name='google' OR name LIKE 'google:%' LIMIT 1"
+        ).fetchone()
+        existing = connection.execute(
+            "SELECT name FROM integrations WHERE lower(account_email)=lower(?)",
+            (account_email,),
+        ).fetchone()
         if not current:
             activate_workspace(connection, account_email)
         connection.execute(
             """INSERT INTO integrations(name, credentials_json, account_email, account_name, connection_id)
-               VALUES ('google', ?, ?, ?, ?)
+               VALUES (?, ?, ?, ?, ?)
                ON CONFLICT(name) DO UPDATE SET credentials_json=excluded.credentials_json,
                account_email=excluded.account_email, account_name=excluded.account_name,
                connection_id=excluded.connection_id""",
-            (credentials.to_json(), account_email, account_name, str(uuid4())),
+            (existing["name"] if existing else _integration_name(account_email),
+             credentials.to_json(), account_email, account_name, str(uuid4())),
         )
-        connection.execute("DELETE FROM oauth_states")
+        connection.execute("DELETE FROM oauth_states WHERE state = ?", (state,))
 
     return account_email
 
 
 @account_operation
-def google_credentials() -> Credentials | None:
+def google_credentials(account_email: str | None = None) -> Credentials | None:
     with connect() as connection:
-        row = connection.execute(
-            """
-            SELECT credentials_json
-            FROM integrations
-            WHERE name = 'google'
-            """
-        ).fetchone()
+        if account_email:
+            row = connection.execute(
+                "SELECT name, credentials_json FROM integrations WHERE lower(account_email)=lower(?)",
+                (account_email,),
+            ).fetchone()
+        else:
+            row = connection.execute(
+                "SELECT name, credentials_json FROM integrations WHERE name='google' OR name LIKE 'google:%' ORDER BY name LIMIT 1"
+            ).fetchone()
 
     if not row:
         return None
@@ -380,9 +400,9 @@ def google_credentials() -> Credentials | None:
                 """
                 UPDATE integrations
                 SET credentials_json = ?
-                WHERE name = 'google'
+                WHERE name = ?
                 """,
-                (credentials.to_json(),),
+                (credentials.to_json(), row["name"]),
             )
 
     return credentials
@@ -390,38 +410,40 @@ def google_credentials() -> Credentials | None:
 
 def integration_status() -> dict:
     with connect() as connection:
-        row = connection.execute(
-            """
-            SELECT account_email, credentials_json, account_name, connection_id
-            FROM integrations
-            WHERE name = 'google'
-            """
-        ).fetchone()
+        rows = connection.execute(
+            "SELECT name, account_email, credentials_json, account_name, connection_id FROM integrations "
+            "WHERE name='google' OR name LIKE 'google:%' ORDER BY account_email COLLATE NOCASE"
+        ).fetchall()
 
-    granted_scopes = []
-    calendar_connected = False
-    tasks_connected = False
-    if row:
+    accounts = []
+    for row in rows:
+        granted_scopes = []
         try:
             granted_scopes = json.loads(row["credentials_json"]).get("scopes", [])
-            calendar_connected = (
-                "https://www.googleapis.com/auth/calendar.events" in granted_scopes
-            )
-            tasks_connected = (
-                "https://www.googleapis.com/auth/tasks" in granted_scopes
-            )
         except (ValueError, TypeError, KeyError, json.JSONDecodeError):
-            calendar_connected = False
-            tasks_connected = False
+            pass
+        accounts.append({
+            "email": row["account_email"],
+            "name": row["account_name"],
+            "connection_id": row["connection_id"] or "legacy",
+            "calendar_connected": "https://www.googleapis.com/auth/calendar.events" in granted_scopes,
+            "agenda_connected": "https://www.googleapis.com/auth/calendar.calendarlist.readonly" in granted_scopes,
+            "tasks_connected": "https://www.googleapis.com/auth/tasks" in granted_scopes,
+        })
+    primary = accounts[0] if accounts else None
+    with connect() as connection:
+        from .account_session import connection_token
+        token = connection_token(connection)
 
     return {
-        "connected": bool(row),
-        "email": row["account_email"] if row else None,
-        "name": dict(row).get("account_name") if row else None,
-        "connection_id": (dict(row).get("connection_id") or "legacy") if row else "offline",
-        "calendar_connected": calendar_connected,
-        "agenda_connected": calendar_connected and bool(row) and "https://www.googleapis.com/auth/calendar.calendarlist.readonly" in granted_scopes,
-        "tasks_connected": tasks_connected,
+        "connected": bool(accounts),
+        "email": primary["email"] if primary else None,
+        "name": primary["name"] if primary else None,
+        "connection_id": token,
+        "calendar_connected": any(account["calendar_connected"] for account in accounts),
+        "agenda_connected": any(account["agenda_connected"] for account in accounts),
+        "tasks_connected": any(account["tasks_connected"] for account in accounts),
+        "accounts": accounts,
     }
 
 
@@ -433,42 +455,68 @@ def create_calendar_event(
     ends_at: datetime,
     location: str,
     all_day: bool = False,
-) -> str | None:
-    """Creates the accepted meeting in the user's primary Google Calendar."""
-    credentials = google_credentials()
-    if credentials is None:
+) -> str | dict[str, str] | None:
+    """Create the accepted meeting in every connected account's primary Calendar."""
+    accounts = google_account_entries()
+    if accounts:
+        targets = [
+            (account["account_email"], google_credentials(account["account_email"]))
+            for account in accounts
+        ]
+    else:
+        credentials = google_credentials()
+        if credentials is None:
+            return None
+        targets = [("", credentials)]
+    if any(credentials is None for _, credentials in targets):
+        raise GoogleReauthorizationRequired(
+            "Uma das contas Google conectadas precisa ser reconectada."
+        )
+    if not targets:
         return None
-    if not integration_status()["calendar_connected"]:
-        raise ValueError(
-            "Reconecte sua conta Google para autorizar o acesso ao Google Calendar."
-        )
+    event_body = {
+        "summary": title,
+        "description": description,
+        "location": location,
+        "start": {"date": starts_at.astimezone(scan_timezone()).date().isoformat()} if all_day else {
+            "dateTime": starts_at.isoformat(), "timeZone": str(scan_timezone()),
+        },
+        "end": {"date": ends_at.astimezone(scan_timezone()).date().isoformat()} if all_day else {
+            "dateTime": ends_at.isoformat(), "timeZone": str(scan_timezone()),
+        },
+    }
+    for email, credentials in targets:
+        if not credentials.has_scopes(["https://www.googleapis.com/auth/calendar.events"]):
+            raise ValueError(f"Reconecte {email or 'sua conta Google'} para autorizar o acesso ao Google Calendar.")
+    created = {}
+    try:
+        for email, credentials in targets:
+            event = build("calendar", "v3", credentials=credentials).events().insert(
+                calendarId="primary", body=event_body
+            ).execute()
+            if event.get("id"):
+                created[email] = event["id"]
+    except (HttpError, GoogleAuthError, OSError) as error:
+        cleanup_failures = 0
+        for email, provider_id in created.items():
+            try:
+                build("calendar", "v3", credentials=next(
+                    credentials for target_email, credentials in targets if target_email == email
+                )).events().delete(calendarId="primary", eventId=provider_id).execute()
+            except (HttpError, GoogleAuthError, OSError):
+                cleanup_failures += 1
+        if cleanup_failures:
+            raise RuntimeError(
+                f"A criação falhou e não foi possível remover {cleanup_failures} evento(s) já criado(s)."
+            ) from error
+        raise
+    if len(created) > 1:
+        return created
+    return next(iter(created.values()), None)
 
-    event = (
-        build("calendar", "v3", credentials=credentials)
-        .events()
-        .insert(
-            calendarId="primary",
-            body={
-                "summary": title,
-                "description": description,
-                "location": location,
-                "start": {"date": starts_at.astimezone(scan_timezone()).date().isoformat()} if all_day else {
-                    "dateTime": starts_at.isoformat(),
-                    "timeZone": str(scan_timezone()),
-                },
-                "end": {"date": ends_at.astimezone(scan_timezone()).date().isoformat()} if all_day else {
-                    "dateTime": ends_at.isoformat(),
-                    "timeZone": str(scan_timezone()),
-                },
-            },
-        )
-        .execute()
-    )
-    return event.get("id")
 
-
-def update_calendar_event(provider_id: str, **fields) -> None:
-    credentials = google_credentials()
+def update_calendar_event(provider_id: str, account_email: str | None = None, **fields) -> None:
+    credentials = google_credentials(account_email)
     if credentials is None or not provider_id:
         return
     body = {
@@ -486,8 +534,8 @@ def update_calendar_event(provider_id: str, **fields) -> None:
     ).execute()
 
 
-def delete_calendar_event(provider_id: str, calendar_id: str = "primary") -> None:
-    credentials = google_credentials()
+def delete_calendar_event(provider_id: str, calendar_id: str = "primary", account_email: str | None = None) -> None:
+    credentials = google_credentials(account_email)
     if credentials is None or not provider_id:
         return
     build("calendar", "v3", credentials=credentials).events().delete(
@@ -670,8 +718,31 @@ def _candidate_warnings(candidates):
 def sync_google(
     email_since: date | None = None,
     email_until: date | None = None,
+    account_email: str | None = None,
 ) -> dict:
-    credentials = google_credentials()
+    if account_email is None:
+        accounts = google_account_entries()
+        if accounts:
+            results = []
+            for account in accounts:
+                result = sync_google(email_since, email_until, account["account_email"])
+                results.append(result)
+                for name, amount in result.get("diagnostics", {}).get("counts", {}).items():
+                    count(name, amount)
+            skipped = {
+                key: sum(result["skipped"][key] for result in results)
+                for key in results[0]["skipped"]
+            }
+            return {
+                "emails": sum(result["emails"] for result in results),
+                "threads": sum(result["threads"] for result in results),
+                "email_threads_with_events": sum(result["email_threads_with_events"] for result in results),
+                "pending_items": sum(result["pending_items"] for result in results),
+                "skipped": skipped,
+                "accounts_scanned": len(results),
+            }
+
+    credentials = google_credentials(account_email)
 
     if credentials is None:
         raise ValueError(
@@ -697,6 +768,30 @@ def sync_google(
     now = datetime.now(timezone.utc)
 
     threads = load_threads(gmail, email_since, email_until)
+    account = next(
+        (item for item in google_account_entries()
+         if item["account_email"].casefold() == (account_email or "").casefold()),
+        None,
+    )
+    inbox_email = account_email or ""
+    namespace = ""
+    if account and account["name"] != "google":
+        namespace = "google-" + hashlib.sha256(inbox_email.casefold().encode()).hexdigest()[:16] + ":"
+    if namespace:
+        threads = {
+            namespace + thread_id: [
+                {**message, "id": namespace + message["id"],
+                 "thread_id": namespace + message["thread_id"],
+                 "mailbox": inbox_email}
+                for message in messages
+            ]
+            for thread_id, messages in threads.items()
+        }
+    elif inbox_email:
+        threads = {
+            thread_id: [{**message, "mailbox": inbox_email} for message in messages]
+            for thread_id, messages in threads.items()
+        }
     email_records = [message for messages in threads.values() for message in messages]
     calendar_lookup = CalendarLookup(credentials)
     skipped = {"past": 0, "ongoing": 0, "duplicates": 0, "unscheduled": 0}
@@ -881,6 +976,7 @@ def sync_google(
                         str(extracted.get("description") or "").strip(), ordered
                     ),
                     "sender": _sender_for_messages(ordered),
+                    "inbox_email": inbox_email,
                     "responsible": str(extracted.get("responsible") or "").strip() or None,
                     "due_at": due_at,
                     "deadline_reference": deadline_reference,
@@ -893,20 +989,33 @@ def sync_google(
                 if task is None:
                     signature = fingerprint("deadline", title, due_at)
                     tasks = connection.execute("SELECT * FROM tasks WHERE user_id=?", (USER_ID,)).fetchall()
-                    if any(fingerprint("deadline", t["title"], t["due_at"]) == signature for t in tasks) or connection.execute("SELECT 1 FROM email_scan_items WHERE user_id=? AND fingerprint=?", (USER_ID, signature)).fetchone():
+                    duplicate_task = next(
+                        (item for item in tasks
+                         if fingerprint("deadline", item["title"], item["due_at"]) == signature),
+                        None,
+                    )
+                    if duplicate_task and inbox_email:
+                        inboxes = list(filter(None, (duplicate_task["inbox_email"] or "").split(",")))
+                        if inbox_email not in inboxes:
+                            inboxes.append(inbox_email)
+                            connection.execute(
+                                "UPDATE tasks SET inbox_email=? WHERE id=?",
+                                (",".join(inboxes), duplicate_task["id"]),
+                            )
+                    if duplicate_task or connection.execute("SELECT 1 FROM email_scan_items WHERE user_id=? AND fingerprint=?", (USER_ID, signature)).fetchone():
                         skipped["duplicates"] += 1
                         continue
                     task_id = str(uuid4())
                     connection.execute(
                         """
                         INSERT INTO tasks(
-                            id, user_id, source_ref, title, description, sender,
+                            id, user_id, source_ref, title, description, sender, inbox_email,
                             responsible, due_at, deadline_reference, status, source,
                             inferred_fields
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'email', ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'email', ?)
                         """,
                         (task_id, USER_ID, task_source_ref, payload["title"],
-                         payload["description"], payload["sender"], payload["responsible"],
+                         payload["description"], payload["sender"], payload["inbox_email"], payload["responsible"],
                          payload["due_at"], payload["deadline_reference"], payload["inferred_fields"]),
                     )
                     connection.execute("INSERT OR IGNORE INTO email_scan_items VALUES (?,?)", (USER_ID, signature))
@@ -922,9 +1031,11 @@ def sync_google(
                     if changed and task["pending_payload"] != staged:
                         if task["status"] in {"pending", "detected"} and not task["pending_action"]:
                             connection.execute(
-                                """UPDATE tasks SET title=?, description=?, sender=?, responsible=?,
+                                """UPDATE tasks SET title=?, description=?, sender=?, inbox_email=?, responsible=?,
                                    due_at=?, deadline_reference=?, inferred_fields=? WHERE id=?""",
-                                (*payload.values(), task["id"]),
+                                (payload["title"], payload["description"], payload["sender"], payload["inbox_email"],
+                                 payload["responsible"], payload["due_at"], payload["deadline_reference"],
+                                 payload["inferred_fields"], task["id"]),
                             )
                         else:
                             connection.execute(
@@ -966,6 +1077,7 @@ def sync_google(
                 "all_day": bool(extracted.get("all_day")),
                 "location": extracted.get("location", ""),
                 "sender": _sender_for_messages(ordered),
+                "inbox_email": inbox_email,
                 "preparation": extracted.get("preparation", ""),
                 "inferred_fields": json.dumps(inferred_fields, ensure_ascii=False),
             }
@@ -986,6 +1098,7 @@ def sync_google(
             possible = []
             if event is None:
                 internal_exact = False
+                duplicate_match = None
                 for row in duplicates:
                     local_remote = {"title": row["title"], "starts_at": row["starts_at"], "ends_at": row["ends_at"],
                                     "participants": json.loads(row["participants_json"]), "provider_id": row["provider_id"],
@@ -994,10 +1107,19 @@ def sync_google(
                                         "end_inferred": end_inferred, "participants": participants}, local_remote)
                     if verdict == "exact":
                         internal_exact = True
+                        duplicate_match = row
                         break
                     if verdict == "possible":
                         possible.append(local_remote)
                 if internal_exact:
+                    if duplicate_match and inbox_email:
+                        inboxes = list(filter(None, (duplicate_match["inbox_email"] or "").split(",")))
+                        if inbox_email not in inboxes:
+                            inboxes.append(inbox_email)
+                            connection.execute(
+                                "UPDATE events SET inbox_email=? WHERE id=?",
+                                (",".join(inboxes), duplicate_match["id"]),
+                            )
                     skipped["duplicates"] += 1
                     count("internal_exact")
                     note("matching", "internal_exact")
@@ -1030,12 +1152,12 @@ def sync_google(
                     """
                     INSERT INTO events(
                         id, user_id, source_ref, title, description, starts_at, ends_at,
-                        location, sender, status, source, preparation, inferred_fields, updated_at, all_day, participants_json, duplicate_candidates_json, review_only
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'email', ?, ?, ?, ?, ?, ?, ?)
+                        location, sender, inbox_email, status, source, preparation, inferred_fields, updated_at, all_day, participants_json, duplicate_candidates_json, review_only
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'email', ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (event_id, USER_ID, thread_id, payload["title"], payload["description"],
                      payload["starts_at"], payload["ends_at"], payload["location"],
-                     payload["sender"], payload["preparation"], payload["inferred_fields"], now.isoformat(), payload["all_day"], payload["participants_json"], payload["duplicate_candidates_json"], payload["review_only"]),
+                     payload["sender"], payload["inbox_email"], payload["preparation"], payload["inferred_fields"], now.isoformat(), payload["all_day"], payload["participants_json"], payload["duplicate_candidates_json"], payload["review_only"]),
                 )
                 _audit(connection, "meeting", event_id, "detected", None, "pending")
                 is_new_or_changed = True
@@ -1051,8 +1173,8 @@ def sync_google(
                     if event["status"] in {"pending", "detected", "expired"} and not event["pending_action"]:
                         connection.execute(
                             """UPDATE events SET title=?, description=?, starts_at=?, ends_at=?,
-                               location=?, sender=?, preparation=?, inferred_fields=?, all_day=?, participants_json=?, duplicate_candidates_json=?, review_only=?, status='pending', updated_at=? WHERE id=?""",
-                            (payload["title"], payload["description"], payload["starts_at"], payload["ends_at"], payload["location"], payload["sender"], payload["preparation"], payload["inferred_fields"], payload["all_day"], payload["participants_json"], payload["duplicate_candidates_json"], payload["review_only"], now.isoformat(), event["id"]),
+                               location=?, sender=?, inbox_email=?, preparation=?, inferred_fields=?, all_day=?, participants_json=?, duplicate_candidates_json=?, review_only=?, status='pending', updated_at=? WHERE id=?""",
+                            (payload["title"], payload["description"], payload["starts_at"], payload["ends_at"], payload["location"], payload["sender"], payload["inbox_email"], payload["preparation"], payload["inferred_fields"], payload["all_day"], payload["participants_json"], payload["duplicate_candidates_json"], payload["review_only"], now.isoformat(), event["id"]),
                         )
                     else:
                         connection.execute(

@@ -85,8 +85,8 @@ export function ScanSheet({
                             Varrer e-mails
                         </h2>
                         <p className="mt-0.5 text-[12.5px] leading-relaxed text-ink-3">
-                            A EunomIA analisa as conversas do período e envia novas reuniões e tarefas
-                            encontrados para Aprovações.
+                            A EunomIA analisa o mesmo período em todas as contas conectadas e envia
+                            novas reuniões e tarefas encontradas para Aprovações.
                         </p>
                     </div>
                     <IconButton label="Fechar" onClick={onClose} className="-mt-1 -mr-1">
