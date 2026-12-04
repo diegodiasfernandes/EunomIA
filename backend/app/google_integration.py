@@ -3,13 +3,14 @@ import os
 import hashlib
 import re
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlparse
 from uuid import uuid4
 
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
-from google.auth.exceptions import GoogleAuthError
+from google.auth.exceptions import GoogleAuthError, RefreshError
 from oauthlib.oauth2 import OAuth2Error
 
 from .account_session import account_operation, activate_workspace
@@ -18,9 +19,6 @@ from .db import connect
 from .mail_scan import CalendarLookup, fingerprint, load_threads, meeting_times, normalized, parse_clock, scan_timezone
 from .event_matching import classify, people
 from .scan_diagnostics import diagnosed_scan, count, note
-
-if os.getenv("ENVIRONMENT") == "development":
-    os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
 
 SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
@@ -33,11 +31,33 @@ SCOPES = [
 USER_ID = "demo"
 
 
+class GoogleReauthorizationRequired(GoogleAuthError):
+    pass
+
+
 def oauth_redirect_uri() -> str:
     configured = os.getenv("GOOGLE_REDIRECT_URI")
     if configured:
         return configured
     return os.getenv("BACKEND_ORIGIN", "http://localhost:8000").rstrip("/") + "/api/integrations/google/callback"
+
+
+def _configure_oauth_transport() -> None:
+    callback = urlparse(oauth_redirect_uri())
+    local_http_callback = callback.scheme == "http" and callback.hostname in {
+        "localhost",
+        "127.0.0.1",
+        "::1",
+    }
+    environment = os.getenv("ENVIRONMENT")
+    if environment == "development" or (
+        environment != "production" and local_http_callback
+    ):
+        os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
+
+
+_configure_oauth_transport()
+
 EMAIL_EVENT_SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -345,7 +365,15 @@ def google_credentials() -> Credentials | None:
     if credentials.expired and credentials.refresh_token:
         from google.auth.transport.requests import Request
 
-        credentials.refresh(Request())
+        try:
+            credentials.refresh(Request())
+        except RefreshError as error:
+            response = error.args[1] if len(error.args) > 1 else None
+            if isinstance(response, dict) and response.get("error") == "invalid_grant":
+                raise GoogleReauthorizationRequired(
+                    "A autorização do Google expirou ou foi revogada. Desconecte e conecte novamente sua conta Google."
+                ) from error
+            raise
 
         with connect() as connection:
             connection.execute(

@@ -11,11 +11,21 @@ from urllib.error import HTTPError, URLError
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from google.auth.exceptions import RefreshError
+from oauthlib.oauth2.rfc6749.parameters import parse_authorization_code_response
 
 from app.account_session import archive_id
 from app.db import connect, initialize_database
 from app.google_accounts import disconnect_google, revoke_token
-from app.google_integration import SCOPES, begin_oauth, finish_oauth, google_credentials, integration_status
+from app.google_integration import (
+    GoogleReauthorizationRequired,
+    SCOPES,
+    _configure_oauth_transport,
+    begin_oauth,
+    finish_oauth,
+    google_credentials,
+    integration_status,
+)
 from app.main import app
 
 
@@ -143,6 +153,19 @@ class GoogleAccountsTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/integrations/google/sync",json={},headers={"X-Eunomia-Connection":first["connection_id"]}).status_code,409)
         self.assertEqual(self.client.get("/api/events",headers={"X-Eunomia-Connection":first["connection_id"]}).status_code,409)
 
+    def test_invalid_grant_requires_reauthorization_without_deleting_credentials(self):
+        self.authorize("a@example.test")
+        credentials = MagicMock(expired=True, refresh_token="fake-refresh")
+        credentials.refresh.side_effect = RefreshError(
+            "invalid_grant: Bad Request", {"error": "invalid_grant"}
+        )
+
+        with patch("app.google_integration.Credentials.from_authorized_user_info", return_value=credentials):
+            with self.assertRaises(GoogleReauthorizationRequired):
+                google_credentials()
+
+        self.assertTrue(integration_status()["connected"])
+
     def test_disconnect_waits_for_inflight_sync_before_removing_credentials(self):
         from app.main import google_sync
         self.authorize("a@example.test")
@@ -186,6 +209,29 @@ class GoogleAccountsTests(unittest.TestCase):
             factory.return_value.code_verifier="test-verifier"
             begin_oauth()
             self.assertEqual(factory.return_value.authorization_url.call_args.kwargs["prompt"],"consent select_account")
+
+    def test_local_http_oauth_callback_allows_insecure_transport(self):
+        with patch.dict(os.environ, {
+            "ENVIRONMENT": "",
+            "GOOGLE_REDIRECT_URI": "http://localhost:8000/api/integrations/google/callback",
+        }):
+            os.environ.pop("OAUTHLIB_INSECURE_TRANSPORT", None)
+            _configure_oauth_transport()
+            self.assertEqual(os.environ.get("OAUTHLIB_INSECURE_TRANSPORT"), "1")
+            response = parse_authorization_code_response(
+                "http://localhost:8000/callback?code=local-code&state=local-state",
+                state="local-state",
+            )
+            self.assertEqual(response["code"], "local-code")
+
+    def test_remote_http_oauth_callback_does_not_allow_insecure_transport(self):
+        with patch.dict(os.environ, {
+            "ENVIRONMENT": "",
+            "GOOGLE_REDIRECT_URI": "http://example.test/api/integrations/google/callback",
+        }):
+            os.environ.pop("OAUTHLIB_INSECURE_TRANSPORT", None)
+            _configure_oauth_transport()
+            self.assertIsNone(os.environ.get("OAUTHLIB_INSECURE_TRANSPORT"))
 
     def test_revocation_success_invalid_token_and_network_failure(self):
         response=MagicMock()

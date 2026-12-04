@@ -1,12 +1,10 @@
 import json
 import os
 from datetime import date, datetime, timedelta
-from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
@@ -23,6 +21,7 @@ from .db import connect, initialize_database
 from .features.conflict_management import identify_conflicts
 from .features.intent_detection import detect_intent
 from .google_integration import (
+    GoogleReauthorizationRequired,
     begin_oauth,
     create_calendar_event,
     create_google_task,
@@ -33,9 +32,6 @@ from .google_integration import (
     update_calendar_event,
 )
 from .models import MeetingRecord, TaskDeadlineRecord
-
-
-load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 app = FastAPI(
     title="EunomIA Assistant API",
@@ -1064,6 +1060,8 @@ def google_sync(request: GoogleSyncRequest | None = None):
             status_code=503,
             detail=f"Não foi possível analisar os e-mails: {error}",
         ) from error
+    except GoogleReauthorizationRequired as error:
+        raise HTTPException(status_code=401, detail=str(error)) from error
     except (HttpError, GoogleAuthError, OSError, RuntimeError) as error:
         raise HTTPException(
             status_code=502,

@@ -13,6 +13,7 @@ os.environ["DATABASE_PATH"] = str(TEST_DATABASE)
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.google_integration import GoogleReauthorizationRequired
 
 
 class GoogleIntegrationApiTests(unittest.TestCase):
@@ -81,6 +82,16 @@ class GoogleIntegrationApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 503)
         self.assertIn("GEMINI_API_KEY não configurada", response.json()["detail"])
+
+    def test_google_sync_reports_expired_authorization_as_actionable_error(self):
+        with patch(
+            "app.main.sync_google",
+            side_effect=GoogleReauthorizationRequired("Reconecte sua conta Google."),
+        ):
+            response = self.client.post("/api/integrations/google/sync", json={})
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["detail"], "Reconecte sua conta Google.")
 
     def test_chat_uses_natural_response_for_non_event_messages(self):
         message = "Como você pode me ajudar?"

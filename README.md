@@ -129,6 +129,8 @@ O painel separa caches por conexão e reinicia conversas e detalhes em memória 
 4. Informe `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` no `backend/.env`.
 5. Reinicie a API e autorize a conta pelo endpoint `/api/integrations/google/auth`. A varredura acessa o Gmail e exige `GEMINI_API_KEY` para identificar compromissos nas mensagens. Ao confirmar uma reunião ou prazo pendente, a EunomIA cria, respectivamente, um evento no calendário principal ou uma tarefa na lista padrão do Google Tasks. Contas já conectadas devem ser reconectadas para conceder a permissão do Google Tasks.
 
+O callback HTTP é permitido apenas para endereços locais (`localhost`, `127.0.0.1` ou `::1`) durante o desenvolvimento; ambientes de produção devem usar HTTPS.
+
 O consentimento solicita leitura do Gmail e permissões para criar eventos no Google Calendar e tarefas no Google Tasks. O token OAuth é armazenado no SQLite local; mantenha o arquivo do banco fora do controle de versão.
 
 ## Agenda da extensão
