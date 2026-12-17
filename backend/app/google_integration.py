@@ -1392,11 +1392,14 @@ def sync_google(
             (USER_ID, audit_start),
         ).fetchall()
         pending_count = 0
+        pending_meeting_count = 0
         for changed in changed_records:
             table = "tasks" if changed["record_type"] == "deadline" else "events"
-            row = connection.execute(f"SELECT status FROM {table} WHERE user_id=? AND id=?", (USER_ID, changed["record_id"])).fetchone()
+            row = connection.execute(f"SELECT status, source FROM {table} WHERE user_id=? AND id=?", (USER_ID, changed["record_id"])).fetchone()
             if row and row["status"] in {"pending", "detected"}:
                 pending_count += 1
+                if table == "events" and row["source"] == "email":
+                    pending_meeting_count += 1
 
 
     count("new_pending_items", pending_count)
@@ -1408,4 +1411,5 @@ def sync_google(
         "skipped": skipped,
         "email_threads_with_events": detected_count,
         "pending_items": pending_count,
+        "new_email_meetings": pending_meeting_count,
     }

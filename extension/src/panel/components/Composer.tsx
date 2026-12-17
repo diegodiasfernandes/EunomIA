@@ -41,15 +41,25 @@ export function Composer({
     const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
     const [listening, setListening] = useState(false);
     const [showMicrophoneSettings, setShowMicrophoneSettings] = useState(false);
-    const canSend = Boolean(value.trim()) && !busy && !listening;
+    const canSend = Boolean(value.trim()) && !busy;
 
     useEffect(
         () => () => recognitionRef.current?.abort(),
         [],
     );
 
+    function stopListening() {
+        const recognition = recognitionRef.current;
+        recognitionRef.current = null;
+        setListening(false);
+        recognition?.stop();
+    }
+
     function send() {
-        if (canSend) onSend(value.trim());
+        const text = value.trim();
+        if (!text || busy) return;
+        if (recognitionRef.current) stopListening();
+        onSend(text);
     }
 
     function onSubmit(event: FormEvent) {
@@ -66,7 +76,7 @@ export function Composer({
 
     function toggleListening() {
         if (recognitionRef.current) {
-            recognitionRef.current.stop();
+            stopListening();
             return;
         }
 
@@ -85,6 +95,7 @@ export function Composer({
         recognition.continuous = true;
         recognition.interimResults = true;
         recognition.onresult = (event) => {
+            if (recognitionRef.current !== recognition) return;
             const finalParts: string[] = [];
             const interimParts: string[] = [];
             for (let index = 0; index < event.results.length; index++) {
@@ -168,19 +179,40 @@ export function Composer({
                     aria-label={listening ? "Parar gravação" : "Transcrever voz"}
                     aria-pressed={listening}
                     title={listening ? "Parar gravação" : "Transcrever voz"}
-                    className={`grid size-9 shrink-0 place-items-center rounded-control transition-colors disabled:opacity-35 ${
+                    className={`relative grid size-9 shrink-0 place-items-center rounded-control transition-colors disabled:opacity-35 ${
                         listening
                             ? "bg-danger-soft text-danger"
                             : "text-ink-2 hover:bg-sunken hover:text-ink"
                     }`}
                 >
-                    {listening ? <StopIcon size={17} weight="fill" /> : <MicrophoneIcon size={17} />}
+                    {listening && (
+                        <>
+                            <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute left-1/2 top-1/2 size-7 rounded-full border border-danger/45 motion-safe:animate-voice-wave"
+                            />
+                            <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute left-1/2 top-1/2 size-7 rounded-full border border-danger/35 motion-safe:animate-voice-wave"
+                                style={{ animationDelay: "0.6s" }}
+                            />
+                            <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute left-1/2 top-1/2 size-7 rounded-full border border-danger/25 motion-safe:animate-voice-wave"
+                                style={{ animationDelay: "1.2s" }}
+                            />
+                        </>
+                    )}
+                    <span className="relative z-10">
+                        {listening ? <StopIcon size={17} weight="fill" /> : <MicrophoneIcon size={17} />}
+                    </span>
                 </motion.button>
                 <motion.button
                     type="submit"
                     whileTap={canSend ? { scale: 0.92 } : undefined}
                     disabled={!canSend}
-                    aria-label="Enviar mensagem"
+                    aria-label={listening ? "Parar transcrição e enviar mensagem" : "Enviar mensagem"}
+                    title={listening ? "Parar transcrição e enviar mensagem" : "Enviar mensagem"}
                     className="grid size-9 shrink-0 place-items-center rounded-control bg-accent text-on-accent transition-opacity disabled:opacity-35"
                 >
                     <PaperPlaneRightIcon size={17} weight="fill" />

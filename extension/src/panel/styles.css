@@ -40,6 +40,7 @@
 
   --animate-shimmer: shimmer 1.6s ease-in-out infinite;
   --animate-typing: typing 1.1s ease-in-out infinite;
+  --animate-voice-wave: voice-wave 1.8s ease-out infinite;
 
   @keyframes shimmer {
     0% {
@@ -60,6 +61,18 @@
     40% {
       opacity: 1;
       transform: translateY(-2px);
+    }
+  }
+
+  @keyframes voice-wave {
+    0% {
+      opacity: 0.5;
+      transform: translate(-50%, -50%) scale(0.72);
+    }
+    70%,
+    100% {
+      opacity: 0;
+      transform: translate(-50%, -50%) scale(1.85);
     }
   }
 }
@@ -175,4 +188,20 @@
     border-color: var(--color-accent);
     box-shadow: 0 0 0 3px var(--color-accent-soft);
   }
+}
+
+/* Keep approval filters readable when the extension panel gets narrow. */
+.approval-filters-responsive > [role="group"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.approval-filters-responsive > [role="group"] > button {
+  min-width: 96px;
+  min-height: 40px;
+  flex: 1 1 96px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  padding: 8px;
 }

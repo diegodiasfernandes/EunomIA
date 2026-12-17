@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { ClockCounterClockwiseIcon, PlusIcon } from "@phosphor-icons/react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CalendarAgenda } from "./components/CalendarAgenda";
 import { AccountsSheet } from "./components/AccountsSheet";
 import { ApiErrorState } from "./components/ApiErrorState";
@@ -10,6 +10,7 @@ import { Composer } from "./components/Composer";
 import { ConversationView } from "./components/Conversation";
 import { DetailSheet } from "./components/DetailSheet";
 import { Header } from "./components/Header";
+import { MeetingNotice } from "./components/MeetingNotice";
 import { OverviewView } from "./components/Overview";
 import { ScanSheet } from "./components/ScanSheet";
 import { Tabs, type TabId } from "./components/Tabs";
@@ -60,6 +61,13 @@ function Panel({ google }: { google: ReturnType<typeof useGoogleConnect> }) {
     const [accountsOpen, setAccountsOpen] = useState(false);
     const [chatHistoryOpen, setChatHistoryOpen] = useState(false);
     const [lastSync, setLastSync] = useState<SyncResult | null>(null);
+    const [meetingNotice, setMeetingNotice] = useState<{ id: number; count: number } | null>(null);
+    const dismissMeetingNotice = useCallback(() => setMeetingNotice(null), []);
+    const reviewMeetingNotice = useCallback(() => {
+        setMeetingNotice(null);
+        setApprovalFilter("pending");
+        setTab("approvals");
+    }, []);
     const [draft, setDraft] = useState("");
     const composerRef = useRef<HTMLTextAreaElement>(null);
     const mainRef = useRef<HTMLElement>(null);
@@ -107,6 +115,9 @@ function Panel({ google }: { google: ReturnType<typeof useGoogleConnect> }) {
             onSuccess: (result) => {
                 setLastSync(result);
                 setScanOpen(false);
+                if ((result.new_email_meetings ?? 0) > 0) {
+                    setMeetingNotice({ id: Date.now(), count: result.new_email_meetings ?? 0 });
+                }
                 if (result.pending_items > 0) {
                     setApprovalFilter("pending");
                     setTab("approvals");
@@ -207,6 +218,16 @@ function Panel({ google }: { google: ReturnType<typeof useGoogleConnect> }) {
                 syncing={sync.isPending}
                 onScan={() => setScanOpen(true)}
             />
+            <AnimatePresence>
+                {meetingNotice && (
+                    <MeetingNotice
+                        key={meetingNotice.id}
+                        count={meetingNotice.count}
+                        onReview={reviewMeetingNotice}
+                        onClose={dismissMeetingNotice}
+                    />
+                )}
+            </AnimatePresence>
             <Tabs
                 value={tab}
                 onChange={setTab}

@@ -34,7 +34,7 @@ export function Tabs({
             role="tablist"
             aria-label="Seções da EunomIA"
             onKeyDown={onKeyDown}
-            className="flex gap-0.5 overflow-x-auto border-b border-line px-2 scrollbar-none"
+            className="flex min-w-0 gap-0.5 overflow-x-auto border-b border-line px-2 scrollbar-none"
         >
             {TABS.map((tab) => {
                 const active = tab.id === value;
@@ -51,7 +51,7 @@ export function Tabs({
                         tabIndex={active ? 0 : -1}
                         onClick={() => onChange(tab.id)}
                         className={cn(
-                            "relative flex h-10 shrink-0 items-center gap-1.5 rounded-t-md px-2 text-[13px] font-medium transition-colors",
+                            "relative flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-md px-2.5 text-[13px] font-medium transition-colors",
                             active ? "text-accent-ink" : "text-ink-3 hover:text-ink",
                         )}
                     >

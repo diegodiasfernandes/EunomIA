@@ -35,6 +35,7 @@ export interface Meeting {
     attendees?: string[];
     participant_candidates?: ParticipantCandidate[];
     calendar_account?: string;
+    created_from_chat?: boolean;
     has_origin?: boolean;
     conflict: boolean;
     conflicts_with: MeetingConflict[];
@@ -224,6 +225,7 @@ export interface SyncResult {
     diagnostics?: { scan_id: string; counts: Record<string, number> };
     email_threads_with_events: number;
     pending_items: number;
+    new_email_meetings?: number;
 }
 
 export interface MeetingPatch {

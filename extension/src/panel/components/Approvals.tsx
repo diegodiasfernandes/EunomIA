@@ -224,6 +224,7 @@ export function ApprovalsView({ filter, onFilter, conflicts, history, ...pending
 
     return (
         <div>
+            <div className="approval-filters-responsive">
             <div role="group" aria-label="Filtrar aprovações" className="flex gap-1.5 px-3 pt-3">
                 {filters.map(({ id, label, icon: Icon, count }) => (
                     <button
@@ -241,6 +242,7 @@ export function ApprovalsView({ filter, onFilter, conflicts, history, ...pending
                         {count > 0 && <span className="tabular-nums">{count}</span>}
                     </button>
                 ))}
+            </div>
             </div>
             {filter === "pending" ? <PendingApprovalsView {...pending} /> : (
                 <AgendaRecords

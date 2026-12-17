@@ -138,7 +138,8 @@ export const api = {
     editTask: (id: string, patch: TaskPatch) =>
         http.patch(path("/api/tasks", id), patch).then((r) => r.data),
 
-    addMeeting: (meeting: Meeting) => http.post("/api/events", meeting).then((r) => r.data),
+    addMeeting: (meeting: Meeting) =>
+        http.post("/api/events", { ...meeting, created_from_chat: true }).then((r) => r.data),
 
     addTask: (task: Task) => http.post("/api/tasks", task).then((r) => r.data),
 

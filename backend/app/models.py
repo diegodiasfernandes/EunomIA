@@ -37,6 +37,7 @@ class MeetingRecord(BaseModel):
     attendees: list[str] = Field(default_factory=list)
     participant_candidates: list[dict] = Field(default_factory=list)
     calendar_account: str = ""
+    created_from_chat: bool = False
     has_origin: bool = False
     conflict: bool = False
     conflicts_with: list[MeetingConflict] = Field(default_factory=list)

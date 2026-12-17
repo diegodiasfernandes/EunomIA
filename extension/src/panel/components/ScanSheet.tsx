@@ -28,7 +28,8 @@ export function ScanSheet({
     onClose: () => void;
 }) {
     const today = toDateInput(new Date());
-    const [since, setSince] = useState(() => daysAgo(30));
+    // Start every scan on the most recent complete day by default.
+    const [since, setSince] = useState(() => daysAgo(1));
     const [until, setUntil] = useState(today);
     const [runningRange, setRunningRange] = useState<string | null>(null);
     const first = useRef<HTMLButtonElement>(null);
@@ -74,7 +75,7 @@ export function ScanSheet({
                 animate={{ y: 0 }}
                 exit={{ y: "100%" }}
                 transition={{ type: "spring", stiffness: 380, damping: 40 }}
-                className="relative rounded-t-[20px] border-t border-line bg-surface px-4 pt-4 pb-4 shadow-sheet"
+                className="relative max-h-[92vh] overflow-y-auto overscroll-contain rounded-t-[20px] border-t border-line bg-surface px-4 pt-4 pb-4 shadow-sheet"
             >
                 <div className="flex items-start gap-3">
                     <span className="grid size-10 shrink-0 place-items-center rounded-control bg-accent-soft text-accent">
@@ -119,7 +120,7 @@ export function ScanSheet({
                             <legend className="mb-2 text-[12.5px] font-medium text-ink-2">
                                 Período rápido
                             </legend>
-                            <div className="flex gap-1.5">
+                            <div className="grid grid-cols-2 gap-1.5 min-[380px]:grid-cols-4">
                                 {PRESETS.map((days, index) => {
                                     const active = since === daysAgo(days) && until === today;
                                     return (
@@ -133,7 +134,7 @@ export function ScanSheet({
                                                 setUntil(today);
                                             }}
                                             className={cn(
-                                                "h-8 rounded-full px-3 text-[12.5px] font-medium transition-colors active:translate-y-px",
+                                                "h-auto min-h-8 w-full min-w-0 rounded-full px-1.5 py-1.5 text-center text-[12.5px] font-medium leading-tight transition-colors active:translate-y-px",
                                                 active
                                                     ? "bg-ink text-surface"
                                                     : "bg-surface text-ink-2 ring-1 ring-line-strong hover:text-ink",
@@ -147,7 +148,7 @@ export function ScanSheet({
                         </fieldset>
 
                         <div className="mt-4 grid grid-cols-2 gap-3">
-                            <div className="flex flex-col gap-1.5">
+                            <div className="flex min-w-0 flex-col gap-1.5">
                                 <label
                                     htmlFor="scan-since"
                                     className="text-[12.5px] font-medium text-ink-2"
@@ -164,7 +165,7 @@ export function ScanSheet({
                                     required
                                 />
                             </div>
-                            <div className="flex flex-col gap-1.5">
+                            <div className="flex min-w-0 flex-col gap-1.5">
                                 <label
                                     htmlFor="scan-until"
                                     className="text-[12.5px] font-medium text-ink-2"

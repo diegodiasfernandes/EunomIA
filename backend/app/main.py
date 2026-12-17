@@ -75,6 +75,7 @@ class EventConfirmationRequest(BaseModel):
     ends_at: datetime
     location: str = ""
     participants: list[str] = Field(default_factory=list)
+    created_from_chat: bool = False
 
 
 class EventReviewRequest(BaseModel):
@@ -274,6 +275,7 @@ def events():
             attendees=json.loads(row["attendees_json"] or "[]"),
             participant_candidates=json.loads(row["participant_candidates_json"] or "[]"),
             calendar_account=row["calendar_account"] or "",
+            created_from_chat=row["source_ref"] == "chat",
             has_origin=row["source"] == "email" and bool(row["source_ref"]),
         )
         for row in rows
@@ -493,7 +495,7 @@ def review_event(event_id: UUID, request: EventReviewRequest):
             event = connection.execute(
                 """
                 SELECT id, title, description, starts_at, ends_at, location, all_day, review_only,
-                       inbox_email
+                       inbox_email, source_ref
                 FROM events
                 WHERE id = ? AND user_id = 'demo'
                   AND status IN ('pending', 'detected')
@@ -537,6 +539,11 @@ def review_event(event_id: UUID, request: EventReviewRequest):
                 )
 
             connected = [entry["account_email"] for entry in google_account_entries()]
+            if event["source_ref"] == "chat" and not request.calendar_account and connected:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Selecione a conta Google onde esta reunião deve ser criada.",
+                )
             target_account = _target_account(request.calendar_account, event["inbox_email"], connected)
             attendees = _clean_attendees(request.attendees or [], target_account)
             origin = record_origin("events", str(event_id))
@@ -914,6 +921,7 @@ def create_pending_event(request: EventConfirmationRequest):
         ),
         status="pending",
         source="manual",
+        created_from_chat=request.created_from_chat,
         location=request.location,
     )
     with connect() as connection:
@@ -927,9 +935,9 @@ def create_pending_event(request: EventConfirmationRequest):
                 """
                 INSERT INTO events(
                     id, user_id, title, description, starts_at, ends_at, location,
-                    status, source, updated_at, participant_candidates_json
+                    status, source, source_ref, updated_at, participant_candidates_json
                 )
-                VALUES (?, 'demo', ?, ?, ?, ?, ?, 'pending', 'manual', ?, ?)
+                VALUES (?, 'demo', ?, ?, ?, ?, ?, 'pending', 'manual', ?, ?, ?)
                 """,
                 (
                     meeting.id,
@@ -938,6 +946,7 @@ def create_pending_event(request: EventConfirmationRequest):
                     meeting.starts_at.isoformat(),
                     meeting.ends_at.isoformat(),
                     meeting.location or "",
+                    "chat" if request.created_from_chat else None,
                     datetime.now(ZoneInfo("America/Fortaleza")).isoformat(),
                     json.dumps([{"email": email, "name": "", "role": "participant", "suggested": True,
                                  "reason": "Informado no chat"} for email in participants]),
