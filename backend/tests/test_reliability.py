@@ -340,8 +340,11 @@ class GuidedDialogueTests(ChatScenarioBase):
         first = self.say("Marque uma call com Carolina semana que vem depois do almoço", parsed(
             "create_meeting", title="call", participants=carolina, date="2031-05-19", time="13:00", duration_minutes=30))
         self.assertIsNone(first["action"])
-        self.assertIn("semana que vem", first["reply"])
-        self.assertIn("depois do almoço", first["reply"])
+        # Primeiro a EunomIA pergunta o objetivo; o período vago continua guardado no rascunho.
+        self.assertIn("objetivo ou contexto", first["reply"])
+        no_agenda = self.say("sem pauta", parsed("provide_details", participants=carolina))
+        self.assertIn("semana que vem", no_agenda["reply"])
+        self.assertIn("depois do almoço", no_agenda["reply"])
 
         self.busy_mock.return_value = [{"title": "Cliente", "starts_at": at(13).isoformat(), "ends_at": at(14).isoformat(),
                                         "certainty": "confirmed"}]
@@ -361,7 +364,9 @@ class GuidedDialogueTests(ChatScenarioBase):
         self.assertEqual(clean_title("call"), "")
         self.assertEqual(clean_title("revisão do contrato Atlas"), "Revisão do contrato Atlas")
         body = self.say("quero marcar reunião", parsed("create_meeting", title="quero marcar reunião"))
-        self.assertEqual(body["reply"], "Qual é o assunto da reunião e com quem será?")
+        # O comando não vira título: a EunomIA pergunta o objetivo para sugerir um título.
+        self.assertIn("objetivo ou contexto", body["reply"])
+        self.assertNotIn("quero marcar reunião", body["reply"].lower())
 
     def test_several_missing_emails_are_asked_together(self):
         people = [{"name": "Ana", "email": ""}, {"name": "Bruno", "email": ""}]

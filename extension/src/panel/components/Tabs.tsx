@@ -34,7 +34,7 @@ export function Tabs({
             role="tablist"
             aria-label="Seções da EunomIA"
             onKeyDown={onKeyDown}
-            className="flex gap-0.5 overflow-x-auto border-b border-line px-2 scrollbar-none max-[380px]:gap-0 max-[380px]:px-1"
+            className="flex min-w-0 gap-0.5 overflow-x-auto border-b border-line px-2 scrollbar-none max-[380px]:gap-0 max-[380px]:px-1"
         >
             {TABS.map((tab) => {
                 const active = tab.id === value;
@@ -51,7 +51,7 @@ export function Tabs({
                         tabIndex={active ? 0 : -1}
                         onClick={() => onChange(tab.id)}
                         className={cn(
-                            "relative flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-md px-2 text-[13px] font-medium transition-colors",
+                            "relative flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-md px-2.5 text-[13px] font-medium transition-colors",
                             // Largura mínima do painel lateral do Chrome (320 px): as quatro abas cabem sem rolagem.
                             "max-[380px]:gap-1 max-[380px]:px-1.5 max-[380px]:text-[12.5px]",
                             active ? "text-accent-ink" : "text-ink-3 hover:text-ink",

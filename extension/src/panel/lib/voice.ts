@@ -63,16 +63,19 @@ export function useVoiceInput(onText: (text: string, final: boolean) => void) {
         const instance = new Constructor();
         instance.lang = "pt-BR";
         instance.interimResults = true;
-        instance.continuous = false;
+        // Ditado contínuo: segue ouvindo entre as pausas até o usuário parar ou enviar.
+        instance.continuous = true;
         instance.maxAlternatives = 1;
         instance.onresult = (event) => {
-            let text = "";
-            let final = false;
+            // event.results traz toda a sessão (trechos finais e o provisório atual); o texto é sempre o completo.
+            const parts: string[] = [];
+            let final = true;
             for (let index = 0; index < event.results.length; index += 1) {
-                text += event.results[index][0].transcript;
+                const part = event.results[index][0].transcript.trim();
+                if (part) parts.push(part);
                 final = event.results[index].isFinal;
             }
-            handler.current(text.trim(), final);
+            handler.current(parts.join(" "), final);
         };
         instance.onerror = (event) => {
             const message = MESSAGES[event.error] ?? "Não foi possível usar o reconhecimento de voz agora.";

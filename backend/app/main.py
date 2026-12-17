@@ -12,7 +12,7 @@ from google.auth.exceptions import GoogleAuthError
 from googleapiclient.errors import HttpError
 from pydantic import BaseModel, Field
 
-from .account_session import account_operation, expected_connection
+from .account_session import account_operation, connection_token, expected_connection
 from .mail_scan import scan_timezone
 from .google_accounts import AccountChangedError, disconnect_google
 from .availability import check_slot
@@ -34,12 +34,13 @@ from .google_integration import (
     finish_oauth,
     integration_status,
     google_account_entries,
+    google_credentials,
     sync_google,
     update_calendar_event,
 )
 from .models import MeetingRecord, TaskDeadlineRecord
 from .calendar_sync import reconcile_calendar, reconcile_tasks
-from .origin import record_origin, task_notes
+from .origin import append_gmail_link, record_origin, task_notes
 from .participants import valid_email
 
 app = FastAPI(
@@ -72,7 +73,7 @@ class GoogleSyncRequest(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     session_id: str | None = None
-    history: list[str] = Field(default_factory=list, max_length=10)  # legado; a memória fica no servidor
+    history: list[str] = Field(default_factory=list, max_length=15)  # legado; a memória fica no servidor
 
 
 class EventConfirmationRequest(BaseModel):
@@ -83,6 +84,7 @@ class EventConfirmationRequest(BaseModel):
     ends_at: datetime
     location: str = ""
     participants: list[str] = Field(default_factory=list)
+    created_from_chat: bool = False
 
 
 class EventReviewRequest(BaseModel):
@@ -295,6 +297,7 @@ def events():
             attendees=json.loads(row["attendees_json"] or "[]"),
             participant_candidates=json.loads(row["participant_candidates_json"] or "[]"),
             calendar_account=row["calendar_account"] or "",
+            created_from_chat=row["source_ref"] == "chat",
             has_origin=row["source"] == "email" and bool(row["source_ref"]),
             snoozed_until=row["snoozed_until"],
         )
@@ -370,6 +373,11 @@ def _review_event(event_id: UUID, request: EventReviewRequest):
                 _audit_decision(connection, "meeting", str(event_id), "cancellation_confirmed", previous, "cancelled")
                 return {"id": str(event_id), "status": "cancelled", "calendar_synced": bool(staged["provider_id"])}
             payload = json.loads(staged["pending_payload"])
+            origin = record_origin("events", str(event_id))
+            payload["description"] = append_gmail_link(
+                payload.get("description", ""),
+                origin["gmail_url"] if origin else None,
+            )
             try:
                 links = connection.execute(
                     "SELECT account_email, provider_id, calendar_id FROM event_calendar_links WHERE event_id=?",
@@ -518,7 +526,7 @@ def _review_event(event_id: UUID, request: EventReviewRequest):
             event = connection.execute(
                 """
                 SELECT id, title, description, starts_at, ends_at, location, all_day, review_only,
-                       inbox_email
+                       inbox_email, source_ref
                 FROM events
                 WHERE id = ? AND user_id = 'demo'
                   AND status IN ('pending', 'detected')
@@ -562,6 +570,11 @@ def _review_event(event_id: UUID, request: EventReviewRequest):
                 )
 
             connected = [entry["account_email"] for entry in google_account_entries()]
+            if event["source_ref"] == "chat" and not request.calendar_account and connected:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Selecione a conta Google onde esta reunião deve ser criada.",
+                )
             if connected and not request.acknowledge_conflicts:
                 # BUG-01: a agenda pode ter mudado desde a sugestão; consulta de novo antes de criar.
                 check = check_slot(candidate_start, candidate_end, str(event_id), busy_in_google)
@@ -586,10 +599,15 @@ def _review_event(event_id: UUID, request: EventReviewRequest):
                     })
             target_account = _target_account(request.calendar_account, event["inbox_email"], connected)
             attendees = _clean_attendees(request.attendees or [], target_account)
+            origin = record_origin("events", str(event_id))
+            calendar_description = append_gmail_link(
+                event["description"] or "",
+                origin["gmail_url"] if origin else None,
+            )
             try:
                 created_events = create_calendar_event(
                     title=event["title"],
-                    description=event["description"],
+                    description=calendar_description,
                     starts_at=datetime.fromisoformat(event["starts_at"]),
                     ends_at=datetime.fromisoformat(event["ends_at"]),
                     location=event["location"],
@@ -619,7 +637,7 @@ def _review_event(event_id: UUID, request: EventReviewRequest):
                 UPDATE events
                 SET status = 'confirmed', provider_id = COALESCE(?, provider_id), updated_at = ?,
                     duplicate_candidates_json='[]', review_only=0,
-                    attendees_json = ?, calendar_account = ?
+                    attendees_json = ?, calendar_account = ?, description = ?
                 WHERE id = ? AND user_id = 'demo'
                   AND status IN ('pending', 'detected')
                 """,
@@ -628,6 +646,7 @@ def _review_event(event_id: UUID, request: EventReviewRequest):
                     datetime.now(ZoneInfo("America/Fortaleza")).isoformat(),
                     json.dumps(attendees if calendar_event_id else []),
                     target_account or "",
+                    calendar_description,
                     str(event_id),
                 ),
             )
@@ -970,6 +989,7 @@ def create_pending_event(request: EventConfirmationRequest):
         ),
         status="pending",
         source="manual",
+        created_from_chat=request.created_from_chat,
         location=request.location,
     )
     with connect() as connection:
@@ -983,9 +1003,9 @@ def create_pending_event(request: EventConfirmationRequest):
                 """
                 INSERT INTO events(
                     id, user_id, title, description, starts_at, ends_at, location,
-                    status, source, updated_at, participant_candidates_json
+                    status, source, source_ref, updated_at, participant_candidates_json
                 )
-                VALUES (?, 'demo', ?, ?, ?, ?, ?, 'pending', 'manual', ?, ?)
+                VALUES (?, 'demo', ?, ?, ?, ?, ?, 'pending', 'manual', ?, ?, ?)
                 """,
                 (
                     meeting.id,
@@ -994,6 +1014,7 @@ def create_pending_event(request: EventConfirmationRequest):
                     meeting.starts_at.isoformat(),
                     meeting.ends_at.isoformat(),
                     meeting.location or "",
+                    "chat" if request.created_from_chat else None,
                     datetime.now(ZoneInfo("America/Fortaleza")).isoformat(),
                     json.dumps([{"email": email, "name": "", "role": "participant", "suggested": True,
                                  "reason": "Informado no chat"} for email in participants]),
@@ -1051,6 +1072,41 @@ def create_pending_task(request: TaskConfirmationRequest):
             )
 
     return {"task": task}
+
+
+@app.get("/api/chat/sessions")
+@account_operation
+def chat_sessions():
+    with connect() as connection:
+        scope = connection_token(connection)
+        rows = connection.execute(
+            """
+            SELECT s.id, s.summary, s.updated_at,
+                   COALESCE(
+                       (SELECT m.text FROM chat_messages m
+                        WHERE m.session_id=s.id AND m.role='user'
+                        ORDER BY m.id LIMIT 1),
+                       ''
+                   ) AS first_message
+            FROM chat_sessions s
+            WHERE s.scope=? AND EXISTS (
+                SELECT 1 FROM chat_messages m WHERE m.session_id=s.id
+            )
+            ORDER BY s.updated_at DESC
+            LIMIT 30
+            """,
+            (scope,),
+        ).fetchall()
+    return {
+        "sessions": [
+            {
+                "id": row["id"],
+                "title": (row["summary"] or row["first_message"] or "Conversa").strip()[:80],
+                "updated_at": row["updated_at"],
+            }
+            for row in rows
+        ]
+    }
 
 
 @app.post("/api/chat")
@@ -1290,6 +1346,43 @@ def agenda(from_date: date | None = None):
 class GoogleDisconnectRequest(BaseModel):
     expected_email: str = Field(min_length=1)
     confirmed: Literal[True]
+
+
+class GoogleAgendaCalendarCopy(BaseModel):
+    account_email: str = ""
+    calendar_id: str = Field(min_length=1)
+    google_event_id: str = Field(min_length=1)
+
+
+class GoogleAgendaDeleteRequest(BaseModel):
+    copies: list[GoogleAgendaCalendarCopy] = Field(min_length=1)
+
+
+@app.post("/api/agenda/delete")
+@account_operation
+def delete_agenda_event(request: GoogleAgendaDeleteRequest):
+    try:
+        accounts = {entry["account_email"].casefold() for entry in google_account_entries()}
+        if any(copy.account_email.casefold() not in accounts for copy in request.copies):
+            raise HTTPException(status_code=403, detail="A conta Google deste evento não está conectada.")
+        if any(google_credentials(copy.account_email or None) is None for copy in request.copies):
+            raise HTTPException(status_code=403, detail="Reconecte sua conta Google para excluir eventos.")
+        deleted = 0
+        for copy in request.copies:
+            delete_calendar_event(
+                copy.google_event_id,
+                calendar_id=copy.calendar_id,
+                account_email=copy.account_email or None,
+            )
+            deleted += 1
+    except HTTPException:
+        raise
+    except (HttpError, GoogleAuthError, OSError) as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Não foi possível excluir o evento no Google Agenda. Verifique a permissão da conta e tente novamente.",
+        ) from error
+    return {"deleted": deleted}
 
 
 @app.post("/api/integrations/google/disconnect")

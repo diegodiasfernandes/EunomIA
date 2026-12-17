@@ -62,25 +62,32 @@ class ChatEngineTests(unittest.TestCase):
     def test_guided_creation_asks_one_thing_at_a_time_and_never_duplicates(self):
         mariana = [{"name": "Mariana", "email": ""}]
         first = self.say("Quero marcar uma reunião com a Mariana", parsed("create_meeting", participants=mariana))
-        self.assertEqual(first["reply"], "Para qual dia e horário? Se já souber, diga também a duração.")
+        self.assertIn("objetivo ou contexto", first["reply"])
         self.assertIsNone(first["action"])
 
-        second = self.say("Quarta-feira", parsed("provide_details", date="2031-05-14", participants=mariana))
-        self.assertEqual(second["reply"], "Qual horário e duração você prefere?")
+        second = self.say("Alinhamento do projeto", parsed(
+            "provide_details", title="Alinhamento do projeto", description="Alinhar o andamento do projeto",
+            participants=mariana))
+        # Dia e horário são pedidos juntos (perguntas agrupadas); a duração vem na mesma resposta, se o usuário souber.
+        self.assertEqual(second["reply"], "Para qual dia e horário? Se já souber, diga também a duração.")
 
-        third = self.say("Às 15h, por uma hora", parsed("provide_details", time="15:00", duration_minutes=60, participants=mariana))
+        third = self.say("Quarta-feira", parsed("provide_details", date="2031-05-14", participants=mariana))
+        self.assertEqual(third["reply"], "Qual horário e duração você prefere?")
+
+        fourth = self.say("Às 15h, por uma hora", parsed("provide_details", time="15:00", duration_minutes=60, participants=mariana))
         self.assertEqual(self.last_context["draft"]["date"], "2031-05-14")  # memória do rascunho entre mensagens
         self.assertEqual([m["text"] for m in self.last_context["recent"]][-2:], ["Quarta-feira", "Qual horário e duração você prefere?"])
-        self.assertIn("e-mail de Mariana", third["reply"])
+        self.assertIn("e-mail de Mariana", fourth["reply"])
 
-        fourth = self.say("mariana@exemplo.com", parsed(
+        fifth = self.say("mariana@exemplo.com", parsed(
             "provide_details", participants=[{"name": "Mariana", "email": "mariana@exemplo.com"}], participants_changed=True))
-        self.assertEqual(fourth["action"], "record_confirmation_required")
-        self.assertEqual(fourth["record"]["participants"], ["mariana@exemplo.com"])
-        self.assertEqual(fourth["record"]["title"], "Reunião com Mariana")
-        self.assertEqual(fourth["record"]["starts_at"], "2031-05-14T15:00:00-03:00")
-        self.assertIn("nenhum conflito", fourth["reply"])
-        draft_id = fourth["record"]["id"]
+        self.assertEqual(fifth["action"], "record_confirmation_required")
+        self.assertEqual(fifth["record"]["participants"], ["mariana@exemplo.com"])
+        self.assertEqual(fifth["record"]["title"], "Alinhamento do projeto")
+        self.assertEqual(fifth["record"]["description"], "Alinhar o andamento do projeto")
+        self.assertEqual(fifth["record"]["starts_at"], "2031-05-14T15:00:00-03:00")
+        self.assertIn("nenhum conflito", fifth["reply"])
+        draft_id = fifth["record"]["id"]
 
         corrected = self.say("na verdade às 16h", parsed("provide_details", time="16:00"))
         self.assertEqual(corrected["record"]["id"], draft_id)
@@ -94,7 +101,7 @@ class ChatEngineTests(unittest.TestCase):
 
         moved = self.say("muda pra 17h", parsed("provide_details", time="17:00"))
         self.assertEqual(moved["action"], "record_updated")
-        events = [e for e in self.client.get("/api/events").json()["events"] if e["title"] == "Reunião com Mariana"]
+        events = [e for e in self.client.get("/api/events").json()["events"] if e["title"] == "Alinhamento do projeto"]
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]["starts_at"], "2031-05-14T17:00:00-03:00")
         self.assertEqual(events[0]["participant_candidates"][0]["email"], "mariana@exemplo.com")
@@ -112,6 +119,67 @@ class ChatEngineTests(unittest.TestCase):
         self.assertTrue(body["new_session"])
         self.assertNotEqual(body["session_id"], previous)
         self.assertIsNone(self.last_context["draft"])
+
+    def test_chat_sessions_lists_sessions_in_the_active_account_scope(self):
+        session_id = str(uuid4())
+        with connect() as connection:
+            connection.execute(
+                "INSERT INTO chat_sessions(id, scope, summary, updated_at) VALUES (?, ?, ?, ?)",
+                (session_id, "offline", "", "2031-01-01T00:00:00"),
+            )
+            connection.execute(
+                "INSERT INTO chat_messages(session_id, role, text, created_at) VALUES (?, ?, ?, ?)",
+                (session_id, "user", "Planejar a semana", "2031-01-01T00:00:00"),
+            )
+
+        response = self.client.get("/api/chat/sessions")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["sessions"], [{
+            "id": session_id,
+            "title": "Planejar a semana",
+            "updated_at": "2031-01-01T00:00:00",
+        }])
+
+    def test_context_keeps_last_15_messages(self):
+        # A primeira resposta também é simulada: o teste não pode depender de GEMINI_API_KEY nem da rede.
+        with patch("app.features.chat_engine.generate_natural_response", return_value="Olá!"):
+            self.say("Primeira mensagem", parsed("smalltalk"))
+
+        for index in range(1, 20):
+            role = "Usuário" if index % 2 else "EunomIA"
+            with connect() as connection:
+                connection.execute(
+                    "INSERT INTO chat_messages(session_id, role, text, payload_json, created_at) "
+                    "VALUES (?,?,?,?,?)",
+                    (self.session, "user" if role == "Usuário" else "assistant",
+                     f"Mensagem {index}", "{}", "2031-01-01"),
+                )
+
+        with patch("app.features.chat_engine.generate_natural_response", return_value="Posso ajudar com sua agenda."):
+            body = self.say("Mensagem atual", parsed("smalltalk"))
+        self.assertEqual(body["reply"], "Posso ajudar com sua agenda.")
+        recent = self.last_context["recent"]
+        self.assertLessEqual(len(recent), 15)
+        self.assertNotIn("Mensagem atual", [message["text"] for message in recent])
+
+    def test_active_draft_keeps_details_when_interpreter_misclassifies_as_agenda(self):
+        first = self.say(
+            "Quero criar uma reunião com Pedro",
+            parsed("create_meeting", title="Code review", description="Revisar as alterações do código",
+                   participants=[{"name": "Pedro", "email": ""}]),
+        )
+        self.assertIn("Para qual dia", first["reply"])
+
+        tomorrow = self.say("amanhã", parsed("query_agenda", date="2031-05-14"))
+        self.assertIsNone(tomorrow["action"])
+        self.assertIn("horário", tomorrow["reply"])
+
+        confirm = self.say("às 15h, por uma hora", parsed(
+            "provide_details", time="15:00", duration_minutes=60,
+            participants=[{"name": "Pedro", "email": "pedro@exemplo.com"}],
+        ))
+        self.assertIn("Resumo", confirm["reply"])
 
     def test_summary_reports_local_conflicts_and_google_failures(self):
         self.add_event("Comitê", "2031-05-14T10:30:00-03:00", "2031-05-14T11:30:00-03:00")

@@ -317,7 +317,7 @@ export function ConversationView({
             return <p className="px-5 py-7 text-[13px] text-ink-3">Recuperando a conversa…</p>;
         }
         return (
-            <div className="px-5 py-7">
+            <div className="px-5 pt-14 pb-7">
                 <span className="grid size-11 place-items-center rounded-card bg-accent-soft text-accent">
                     <SparkleIcon size={22} weight="fill" />
                 </span>
@@ -345,8 +345,9 @@ export function ConversationView({
         );
     }
 
+    // pt-14: espaço para a barra de histórico e nova conversa, que fica sobre o canto superior da conversa.
     return (
-        <div className="space-y-4 px-4 py-4">
+        <div className="space-y-4 px-4 pt-14 pb-4">
             {messages.map((message) => (
                 <motion.div
                     key={message.id}

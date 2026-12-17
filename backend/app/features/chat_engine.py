@@ -21,9 +21,9 @@ from ..db import connect
 from ..mail_scan import normalized, parse_clock, scan_timezone
 from ..participants import valid_email
 
-RECENT_MESSAGES = 10
+CONTEXT_MESSAGES = 15
 LIST_LIMIT = 20  # itens exibidos por consulta; o restante é informado pela contagem
-SUMMARIZE_AFTER = 20
+SUMMARIZE_AFTER = CONTEXT_MESSAGES * 2
 WEEKDAYS = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]
 
 INTENTS = [
@@ -63,8 +63,8 @@ CHAT_SCHEMA = {
     "type": "OBJECT",
     "properties": {
         "intent": {"type": "STRING", "enum": INTENTS},
-        "title": {"type": "STRING"},
-        "description": {"type": "STRING"},
+        "title": {"type": "STRING", "description": "Título informado ou sugestão curta baseada somente no contexto da reunião"},
+        "description": {"type": "STRING", "description": "Objetivo, pauta ou contexto da reunião informado pelo usuário"},
         "date": {"type": "STRING", "description": "YYYY-MM-DD ou vazio"},
         "time": {"type": "STRING", "description": "HH:MM (24h) ou vazio"},
         "duration_minutes": {"type": "NUMBER", "description": "0 se nao informado"},
@@ -191,7 +191,7 @@ def _recent(session_id: str) -> list[dict]:
     with connect() as connection:
         rows = connection.execute(
             "SELECT role, text FROM chat_messages WHERE session_id=? AND summarized=0 ORDER BY id DESC LIMIT ?",
-            (session_id, RECENT_MESSAGES),
+            (session_id, CONTEXT_MESSAGES),
         ).fetchall()
     return [dict(row) for row in reversed(rows)]
 
@@ -205,7 +205,7 @@ def _maybe_summarize(session: dict) -> None:
         ).fetchall()
     if len(rows) <= SUMMARIZE_AFTER:
         return
-    old = rows[:-RECENT_MESSAGES]
+    old = rows[:-CONTEXT_MESSAGES]
     transcript = "\n".join(f"{'Usuário' if row['role'] == 'user' else 'EunomIA'}: {row['text']}" for row in old)
     try:
         summary = generate_natural_response(
@@ -310,13 +310,17 @@ Regras:
 7. Período vago não vira data nem horário: "semana que vem" → date "" e date_hint "semana que vem";
    "depois do almoço" → time "" e time_window "after_lunch" (morning, afternoon, evening também).
    Só preencha date quando um dia específico for citado (amanhã, terça, dia 10).
-8. title: assunto curto (até 60 caracteres) somente se o usuário disser o assunto; nunca copie o pedido
-   inteiro e não use palavras genéricas como "call" ou "reunião" sozinhas; senão "".
+8. title: assunto curto (até 60 caracteres). Use o título que o usuário disser; se ele não disser um título mas
+   informar o objetivo, a pauta ou o contexto, sugira um título curto e claro baseado apenas nesse contexto.
+   Nunca copie o pedido inteiro, não invente detalhes e não use palavras genéricas como "call" ou "reunião"
+   sozinhas; senão "". Se já houver título no rascunho, preserve-o até o usuário pedir para mudar.
 9. Consultas por situação usam status_filter (pending = aguardando aprovação, confirmed, cancelled,
    done = concluídas, overdue = vencidas) e record_type quando o usuário citar reuniões ou tarefas.
 10. Se a mensagem trouxer mais de um pedido (ex.: marcar reunião e criar tarefa), classifique o primeiro em intent
    e reescreva cada um dos demais em other_requests como um pedido completo e independente (com o dia e as pessoas
    que se aplicam a ele), sem misturar seus dados nos campos do primeiro.
+11. Ao criar uma reunião, extraia em description o objetivo, a pauta ou o contexto que o usuário informar.
+   Respostas como "sem pauta" ou "não sei ainda" não são contexto.
 
 Resumo da conversa anterior: {context['summary'] or '(nenhum)'}
 Mensagens recentes: {json.dumps(context['recent'], ensure_ascii=False)}
@@ -448,7 +452,11 @@ def _merge(draft: dict, parsed: dict, message: str = "") -> list[str]:
     """Aplica os campos informados ao rascunho; devolve a lista de campos alterados."""
     changed = []
     parsed = guard_vague_period(parsed, message)
-    title = clean_title(parsed.get("title"), message)
+    # Resposta à pergunta de objetivo ou de título: a mensagem inteira pode ser o assunto ("Alinhamento do projeto").
+    # Fora disso, um título igual ao pedido inteiro é descartado; comandos e palavras genéricas, sempre.
+    asked = draft.get("asked", [])
+    answering_subject = bool({"context", "title"} & set(asked)) and (not draft.get("title") or draft.get("title_suggested"))
+    title = clean_title(parsed.get("title"), "" if answering_subject else message)
     if title and title != draft.get("title"):
         draft["title"] = title
         draft.pop("title_suggested", None)
@@ -538,12 +546,24 @@ def _next_question(draft: dict) -> str | None:
             asked.append("date")
             return "Até quando? Se não houver prazo, é só dizer “sem prazo”."
         return None
+    has_schedule = bool(draft.get("date") and draft.get("time") and draft.get("duration_minutes"))
+    if not draft.get("description") and not has_schedule and "context" not in asked:
+        asked.append("context")
+        if draft.get("title"):
+            return ("Qual é o objetivo ou a pauta da reunião? Se ainda não houver uma, "
+                    "responda “sem pauta”.")
+        return ("Para entender melhor a reunião, qual é o objetivo ou contexto? "
+                "Por exemplo: alinhar um projeto, planejar uma entrega ou revisar uma proposta. "
+                "Se você ainda não tiver título, posso sugerir um com base nisso.")
     if not draft.get("title") and draft.get("participants"):
         names = [p.get("name") or p.get("email") for p in draft["participants"]]
         draft["title"] = "Reunião com " + (" e ".join(names) if len(names) <= 2 else f"{names[0]} e mais {len(names) - 1}")
         draft["title_suggested"] = True
     if not draft.get("title"):
-        return "Qual é o assunto da reunião e com quem será?"
+        if "title" not in asked:
+            asked.append("title")
+        return ("Que título prefere para a reunião? Posso sugerir algo como "
+                "“Alinhamento de projeto” ou “Planejamento da equipe”.")
     if draft.get("proposal") and not draft.get("date"):
         proposal = draft["proposal"]
         return proposal["question"]
@@ -1176,6 +1196,17 @@ def handle_message(session: dict, message: str) -> dict:
     state["_other_requests"] = parsed.get("other_requests") or []
     if state.get("reminder_draft") and intent in {"provide_details", "create_reminder"}:
         return _reminder_turn(parsed, state, message)
+
+    # Quando existe um rascunho ativo, respostas curtas são detalhes desse rascunho,
+    # não consultas independentes à agenda. Isso evita que o interpretador confunda
+    # "amanhã", "às 15h" ou "por uma hora" com uma consulta.
+    if draft and draft.get("status") in {"collecting", "ready"}:
+        has_detail = any(_text(parsed.get(key)) for key in (
+            "title", "description", "date", "time", "duration_minutes",
+            "participants", "responsible", "deadline_reference",
+        ))
+        if intent == "query_agenda" and has_detail:
+            intent = "provide_details"
 
     if intent in {"create_meeting", "create_deadline"}:
         kind = "meeting" if intent == "create_meeting" else "deadline"

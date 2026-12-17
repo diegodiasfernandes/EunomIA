@@ -2,7 +2,9 @@ import axios, { isAxiosError } from "axios";
 import type {
     AgendaPage,
     ChatHistory,
+    ChatSessionSummary,
     ChatResponse,
+    CalendarEvent,
     ReconcileResult,
     RecordOrigin,
     Dashboard,
@@ -113,6 +115,8 @@ export const api = {
     agenda: (from: string | null) =>
         http.get<AgendaPage>("/api/agenda", { params: from ? { from_date: from } : {}, timeout: 90_000 })
             .then((r) => r.data),
+    deleteAgendaEvent: (copies: CalendarEvent["calendar_copies"]) =>
+        http.post<{ deleted: number }>("/api/agenda/delete", { copies }).then((r) => r.data),
     dashboard: () => http.get<Dashboard>("/api/dashboard").then((r) => {
         activeConnection = r.data.google.connection_id ?? (r.data.google.connected ? "legacy" : "offline");
         return r.data;
@@ -178,7 +182,8 @@ export const api = {
     editTask: (id: string, patch: TaskPatch) =>
         http.patch(path("/api/tasks", id), patch).then((r) => r.data),
 
-    addMeeting: (meeting: Meeting) => http.post("/api/events", meeting).then((r) => r.data),
+    addMeeting: (meeting: Meeting) =>
+        http.post("/api/events", { ...meeting, created_from_chat: true }).then((r) => r.data),
 
     addTask: (task: Task) => http.post("/api/tasks", task).then((r) => r.data),
 
@@ -189,6 +194,9 @@ export const api = {
 
     chatHistory: (sessionId: string) =>
         http.get<ChatHistory>(path("/api/chat", sessionId)).then((r) => r.data),
+
+    chatSessions: () =>
+        http.get<{ sessions: ChatSessionSummary[] }>("/api/chat/sessions").then((r) => r.data.sessions),
 
     chatNote: (sessionId: string, text: string) =>
         http.post(`${path("/api/chat", sessionId)}/notes`, { text }).then((r) => r.data),

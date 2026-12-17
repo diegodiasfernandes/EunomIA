@@ -37,6 +37,7 @@ export interface Meeting {
     attendees?: string[];
     participant_candidates?: ParticipantCandidate[];
     calendar_account?: string;
+    created_from_chat?: boolean;
     has_origin?: boolean;
     conflict: boolean;
     conflicts_with: MeetingConflict[];
@@ -93,6 +94,7 @@ export interface CalendarEvent {
     google_event_id: string;
     local_id: string | null;
     origin: "google" | "eunomia";
+    has_origin?: boolean;
     title: string;
     description: string;
     starts_at: string;
@@ -106,6 +108,11 @@ export interface CalendarEvent {
     url: string | null;
     account_email: string;
     accounts?: string[];
+    calendar_copies: {
+        account_email: string;
+        calendar_id: string;
+        google_event_id: string;
+    }[];
 }
 
 export interface AgendaPage {
@@ -295,6 +302,12 @@ export interface ChatHistory {
     }[];
 }
 
+export interface ChatSessionSummary {
+    id: string;
+    title: string;
+    updated_at: string;
+}
+
 export interface TimelineEntry {
     message_id: string;
     author: string;
@@ -351,6 +364,7 @@ export interface SyncResult {
     email_threads_with_events: number;
     pending_items: number;
     range?: { since: string; until: string; last_hours: number | null };
+    new_email_meetings?: number;
 }
 
 export interface MeetingPatch {

@@ -170,6 +170,9 @@ def fake_interpret(message, context):
     text = message.casefold()
     if "marcar uma reunião com a mariana" in text:
         return parsed("create_meeting", participants=[{"name": "Mariana", "email": ""}])
+    if "alinhamento do projeto" in text:
+        # Resposta à pergunta de objetivo: vira a descrição da reunião.
+        return parsed("provide_details", description="Alinhamento do projeto", participants=[{"name": "Mariana", "email": ""}])
     if text.startswith("quarta"):
         return parsed("provide_details", date=DAY.isoformat())
     if "15h, por uma hora" in text:
@@ -287,7 +290,8 @@ window.addEventListener('load',async()=>{
   steps.push('EV-01 agenda consolidada + filtro por conta');
 
   tab('Conversa').click();
-  await say('Quero marcar uma reunião com a Mariana','Para qual dia e horário?');
+  await say('Quero marcar uma reunião com a Mariana','objetivo ou contexto');
+  await say('Alinhamento do projeto','Para qual dia e horário?');
   await say('Quarta-feira','Qual horário e duração');
   await say('Às 15h, por uma hora','e-mail de Mariana');
   await say('mariana@exemplo.com','Posso enviar para aprovações?');

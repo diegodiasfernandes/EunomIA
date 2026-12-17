@@ -91,7 +91,7 @@ export function ScanSheet({
                 animate={{ y: 0 }}
                 exit={{ y: "100%" }}
                 transition={{ type: "spring", stiffness: 380, damping: 40 }}
-                className="relative rounded-t-[20px] border-t border-line bg-surface px-4 pt-4 pb-4 shadow-sheet"
+                className="relative max-h-[92vh] overflow-y-auto overscroll-contain rounded-t-[20px] border-t border-line bg-surface px-4 pt-4 pb-4 shadow-sheet"
             >
                 <div className="flex items-start gap-3">
                     <span className="grid size-10 shrink-0 place-items-center rounded-control bg-accent-soft text-accent">
@@ -172,7 +172,7 @@ export function ScanSheet({
                         </fieldset>
 
                         <div className="mt-4 grid grid-cols-2 gap-3">
-                            <div className="flex flex-col gap-1.5">
+                            <div className="flex min-w-0 flex-col gap-1.5">
                                 <label
                                     htmlFor="scan-since"
                                     className="text-[12.5px] font-medium text-ink-2"
@@ -189,7 +189,7 @@ export function ScanSheet({
                                     required
                                 />
                             </div>
-                            <div className="flex flex-col gap-1.5">
+                            <div className="flex min-w-0 flex-col gap-1.5">
                                 <label
                                     htmlFor="scan-until"
                                     className="text-[12.5px] font-medium text-ink-2"

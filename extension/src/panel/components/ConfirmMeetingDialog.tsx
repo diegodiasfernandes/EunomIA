@@ -63,10 +63,14 @@ export function ConfirmMeetingDialog({
     const [draft, setDraft] = useState("");
     const [draftError, setDraftError] = useState<string | null>(null);
     const inbox = (meeting.inbox_email || "").split(",").map((email) => email.trim().toLowerCase());
-    const [account, setAccount] = useState(
-        () => accounts.find((email) => inbox.includes(email.toLowerCase())) ?? accounts[0] ?? "",
-    );
+    const originAccount = accounts.find((email) => inbox.includes(email.toLowerCase())) ?? "";
+    const explicitAccount = meeting.created_from_chat || meeting.source === "email";
+    const [account, setAccount] = useState(() => explicitAccount ? originAccount : accounts[0] ?? "");
     const dialog = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (originAccount) setAccount((current) => current || originAccount);
+    }, [originAccount]);
 
     useEffect(() => {
         dialog.current?.querySelector<HTMLButtonElement>("[data-back]")?.focus();
@@ -75,6 +79,9 @@ export function ConfirmMeetingDialog({
     // BUG-01: a agenda é consultada de novo ao confirmar; criar mesmo assim é uma decisão explícita.
     const needsAcknowledgement = errorCode === "calendar_conflict" || errorCode === "availability_unverified";
     const selected = guests.filter((guest) => guest.checked);
+    const accountRequired = calendarConnected && accounts.length > 0 && explicitAccount;
+    const showAccountPicker = calendarConnected && accounts.length > 0 && (explicitAccount || accounts.length > 1);
+    const canConfirm = !accountRequired || Boolean(account);
     const suggested = guests.filter((guest) => guest.primary);
     const others = guests.filter((guest) => !guest.primary);
 
@@ -163,17 +170,19 @@ export function ConfirmMeetingDialog({
                             confirmada só na EunomIA.
                         </p>
                     )}
-                    {calendarConnected && accounts.length > 1 && (
+                    {showAccountPicker && (
                         <label className="block">
-                            <span className="text-[12px] font-semibold text-ink-2">Criar na agenda de</span>
+                            <span className="text-[12px] font-semibold text-ink-2">Selecione a agenda</span>
                             <select
                                 value={account}
                                 onChange={(event) => setAccount(event.target.value)}
                                 disabled={busy}
                                 className="mt-1 h-9 w-full rounded-control border border-line-strong bg-surface px-2 text-[13px]"
                             >
+                                <option value="" disabled>Selecione o e-mail da agenda</option>
                                 {accounts.map((email) => <option key={email} value={email}>{email}</option>)}
                             </select>
+                            {!account && <span className="mt-1 block text-[11.5px] text-ink-3">Escolha qual conta Google deve receber esta reunião.</span>}
                         </label>
                     )}
 
@@ -244,7 +253,7 @@ export function ConfirmMeetingDialog({
                         <Button
                             variant="primary"
                             className={cn("flex-[1.6]")}
-                            disabled={busy}
+                            disabled={busy || !canConfirm}
                             onClick={() => onConfirm({
                                 attendees: selected.map((guest) => guest.email),
                                 ...(calendarConnected && account ? { calendar_account: account } : {}),

@@ -1,8 +1,9 @@
-import { ArrowsClockwiseIcon, CalendarBlankIcon, GoogleLogoIcon } from "@phosphor-icons/react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { ArrowSquareOutIcon, ArrowsClockwiseIcon, CalendarBlankIcon, GoogleLogoIcon, TrashIcon } from "@phosphor-icons/react";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { dayLabel, formatDuration, formatTime } from "../lib/format";
 import { api } from "../lib/api";
+import { useOrigin } from "../lib/queries";
 import type { CalendarEvent, GoogleStatus } from "../lib/types";
 import { Button, IconButton, Pill, Skeleton } from "./ui";
 
@@ -37,13 +38,30 @@ export function groupCalendarEvents(events: CalendarEvent[]) {
     return [...groups.entries()];
 }
 
-function CalendarRow({ event, showAccount, onOpenLocal }: {
+function CalendarRow({ event, showAccount, canDelete, onOpenLocal }: {
     event: CalendarEvent;
     showAccount: boolean;
+    canDelete: boolean;
     onOpenLocal?: (id: string) => void;
 }) {
+    const [expanded, setExpanded] = useState(false);
+    const [confirmDelete, setConfirmDelete] = useState(false);
+    const [deleteError, setDeleteError] = useState<string | null>(null);
+    const client = useQueryClient();
+    const origin = useOrigin("meeting", event.local_id ?? "", Boolean(expanded && event.has_origin && event.local_id));
+    const gmailUrl = origin.data?.gmail_url?.startsWith("https://") ? origin.data.gmail_url : null;
+    const deletion = useMutation({
+        mutationFn: () => api.deleteAgendaEvent(event.calendar_copies),
+        onSuccess: () => {
+            setDeleteError(null);
+            setConfirmDelete(false);
+        },
+        onError: (error: Error) => setDeleteError(error.message),
+        onSettled: () => client.invalidateQueries({ queryKey: ["calendar-agenda"] }),
+    });
+
     return (
-        <details className="group px-3.5 py-3">
+        <details className="group px-3.5 py-3" onToggle={(toggle) => setExpanded(toggle.currentTarget.open)}>
             <summary className="flex cursor-pointer list-none items-start gap-3 rounded-sm [&::-webkit-details-marker]:hidden">
                 <span className="w-14 shrink-0 tabular-nums">
                     <span className="block text-[13px] font-semibold">
@@ -71,6 +89,47 @@ function CalendarRow({ event, showAccount, onOpenLocal }: {
                     )}
                     {event.url?.startsWith("https://") && <a className="text-accent-ink underline" href={event.url} target="_blank" rel="noopener noreferrer">Abrir no Google Agenda</a>}
                 </div>
+                {event.has_origin && (
+                    origin.isPending ? <p>Carregando e-mail de origem…</p> : origin.error ? (
+                        <p role="alert" className="text-danger">Não foi possível carregar o e-mail de origem: {origin.error.message}</p>
+                    ) : gmailUrl ? (
+                        <a className="inline-flex items-center gap-1 text-accent-ink underline" href={gmailUrl} target="_blank" rel="noopener noreferrer">
+                            Abrir e-mail de origem no Gmail <ArrowSquareOutIcon size={14} weight="bold" />
+                        </a>
+                    ) : (
+                        <p className="text-ink-3">O e-mail de origem não está mais disponível.</p>
+                    )
+                )}
+                {confirmDelete ? (
+                    <div role="alertdialog" aria-label="Confirmar exclusão" className="space-y-2 rounded-control bg-danger-soft px-3 py-2.5">
+                        <p className="text-ink">Excluir este evento do Google Agenda? Os convidados serão avisados e não é possível desfazer.</p>
+                        <div className="flex flex-wrap gap-2">
+                            <Button
+                                variant="ghost"
+                                className="text-danger hover:bg-danger-soft hover:text-danger"
+                                disabled={deletion.isPending}
+                                onClick={() => deletion.mutate()}
+                            >
+                                <TrashIcon size={15} />
+                                {deletion.isPending ? "Excluindo…" : "Excluir"}
+                            </Button>
+                            <Button variant="ghost" disabled={deletion.isPending} onClick={() => setConfirmDelete(false)}>
+                                Manter
+                            </Button>
+                        </div>
+                    </div>
+                ) : (
+                    <Button
+                        variant="ghost"
+                        className="text-danger hover:bg-danger-soft hover:text-danger"
+                        disabled={!canDelete}
+                        onClick={() => setConfirmDelete(true)}
+                    >
+                        <TrashIcon size={15} />
+                        {canDelete ? "Excluir da agenda" : "Reconecte para excluir"}
+                    </Button>
+                )}
+                {deleteError && <p role="alert" className="text-danger">{deleteError}</p>}
             </div>
         </details>
     );
@@ -94,6 +153,8 @@ export function CalendarAgenda({ google, connecting, onConnect, onOpenLocal }: {
         enabled: ready,
         retry: false,
         staleTime: 30_000,
+        refetchInterval: 60_000,
+        refetchOnWindowFocus: true,
     });
     const pages = agenda.data?.pages ?? [];
     // EV-01: visão consolidada com filtro por conta; um evento visto por duas contas aparece uma vez.
@@ -145,7 +206,7 @@ export function CalendarAgenda({ google, connecting, onConnect, onOpenLocal }: {
                         <div className="space-y-4">
                             {groups.map(([day, events]) => <section key={day}>
                                 <h3 className="mb-2 text-[12.5px] font-semibold text-ink-2">{dayLabel(`${day}T00:00:00`)} — {day.slice(8)}/{day.slice(5, 7)}</h3>
-                                <div className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface shadow-card">{events.map((event) => <CalendarRow key={event.id} event={event} showAccount={accounts.length > 1} onOpenLocal={onOpenLocal} />)}</div>
+                                <div className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface shadow-card">{events.map((event) => <CalendarRow key={event.id} event={event} showAccount={accounts.length > 1} canDelete={Boolean(google?.calendar_connected)} onOpenLocal={onOpenLocal} />)}</div>
                             </section>)}
                             {!groups.length && !agenda.error && <p className="px-2 py-5 text-[13px] text-ink-3">Nenhum compromisso nos períodos consultados.</p>}
                             {pages.length > 0 && <div className="space-y-2 pb-2">

@@ -60,9 +60,10 @@ def list_agenda(start_day: date | None = None) -> dict:
         raise AgendaAuthorizationError("Conecte sua conta Google para consultar a agenda.")
     with connect() as connection:
         local_rows = connection.execute(
-                "SELECT id, provider_id, status, previous_status, source, provider_calendar_id FROM events "
+                "SELECT id, provider_id, status, previous_status, source, source_ref, provider_calendar_id FROM events "
                 "WHERE user_id = 'demo' AND provider_id IS NOT NULL"
             ).fetchall()
+        local_records = {row["id"]: dict(row) for row in local_rows}
         links = {
             (dict(row).get("provider_calendar_id", "primary"), row["provider_id"]): dict(row)
             for row in local_rows
@@ -127,11 +128,13 @@ def list_agenda(start_day: date | None = None) -> dict:
                     if linked and (linked["status"] in {"cancelled", "rejected"} or
                                    (linked["status"] != "confirmed" and linked["previous_status"] != "confirmed")):
                         continue
+                    local_record = local_records.get(linked.get("event_id") or linked.get("id")) if linked else None
                     key = f"{account_email}:{calendar_id}:{event['id']}" if account_email else f"{calendar_id}:{event['id']}"
                     events[key] = {
                         "id": key, "google_event_id": event["id"],
                         "local_id": (linked.get("event_id") if "event_id" in linked else linked.get("id")) if linked else None,
                         "origin": "eunomia" if linked and linked.get("source") != "calendar" else "google",
+                        "has_origin": bool(local_record and local_record.get("source") == "email" and local_record.get("source_ref")),
                         "title": event.get("summary") or "Sem título",
                         "description": event.get("description", ""),
                         "starts_at": starts_at, "ends_at": ends_at, "all_day": all_day,
@@ -143,6 +146,11 @@ def list_agenda(start_day: date | None = None) -> dict:
                         "url": event.get("htmlLink"),
                         "account_email": account_email,
                         "accounts": [account_email] if account_email else [],
+                        "calendar_copies": [{
+                            "account_email": account_email,
+                            "calendar_id": calendar_id,
+                            "google_event_id": event["id"],
+                        }],
                         "ical_uid": event.get("iCalUID") or "",
                         "sort_at": start_dt.timestamp(),
                     }
@@ -163,6 +171,7 @@ def list_agenda(start_day: date | None = None) -> dict:
             for email in event["accounts"]:
                 if email not in existing["accounts"]:
                     existing["accounts"].append(email)
+            existing["calendar_copies"].extend(event["calendar_copies"])
             existing["local_id"] = existing["local_id"] or event["local_id"]
             target = existing
         else:

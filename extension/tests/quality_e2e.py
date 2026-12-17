@@ -270,14 +270,16 @@ window.addEventListener('load',async()=>{
   for(let i=0;i<8;i++) await say('mensagem de teste '+i,'Certo '+i);
   document.querySelector('#panel-view').scrollTo({top:0});
   await pause(200);
-  const fresh=button('Nova conversa');
+  // O botão pode ser só um ícone (barra de ferramentas da conversa); procura pelo texto ou pelo rótulo acessível.
+  const newChat=()=>button('Nova conversa')||document.querySelector('button[aria-label="Nova conversa"]');
+  const fresh=newChat();
   check(fresh&&visible(fresh),'MEL-02 botão Nova conversa fora da área visível');
   check(visible(document.querySelector('textarea')),'MEL-02 campo de digitação fora da área visível');
   await shot('mel02-nova-conversa-fixa');
   document.querySelector('#panel-view').scrollTo({top:999999});
   await pause(200);
-  check(visible(button('Nova conversa')),'MEL-02 botão some ao rolar até o fim');
-  button('Nova conversa').click();
+  check(visible(newChat()),'MEL-02 botão some ao rolar até o fim');
+  newChat().click();
   await wait(()=>has('Peça em linguagem natural'),'MEL-02 nova conversa não iniciou');
   steps.push('MEL-02 nova conversa sempre visível');
 

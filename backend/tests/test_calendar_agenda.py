@@ -47,7 +47,8 @@ class CalendarAgendaTests(unittest.TestCase):
 
     def test_only_remote_registered_events_with_origin_dedup_and_updated_fields(self):
         self.connection.execute.return_value.fetchall.return_value = [
-            {"id": "local", "provider_id": "linked", "status": "confirmed", "previous_status": None},
+            {"id": "local", "provider_id": "linked", "status": "confirmed", "previous_status": None,
+             "source": "email", "source_ref": "mail-thread"},
             {"id": "pending", "provider_id": "pending", "status": "pending", "previous_status": None},
             {"id": "cancelled", "provider_id": "cancelled", "status": "cancelled", "previous_status": None},
         ]
@@ -59,6 +60,7 @@ class CalendarAgendaTests(unittest.TestCase):
         self.assertEqual(len(result["events"]), 2)
         approved = next(event for event in result["events"] if event["origin"] == "eunomia")
         self.assertEqual(approved["local_id"], "local")
+        self.assertTrue(approved["has_origin"])
         self.assertEqual(approved["title"], "Título atualizado no Google")
         self.assertEqual(next(event for event in result["events"] if event["origin"] == "google")["calendar_name"], "Pessoal")
         self.assertEqual(result, list_agenda())
@@ -99,6 +101,28 @@ class CalendarAgendaTests(unittest.TestCase):
             {"a@example.test", "b@example.test"},
         )
         self.assertEqual(len({event["id"] for event in result}), 2)
+
+    def test_deduplicated_event_retains_all_google_copies_for_deletion(self):
+        self.accounts.return_value = [
+            {"account_email": "a@example.test"},
+            {"account_email": "b@example.test"},
+        ]
+        self.service.calendarList.return_value.list.return_value.execute.return_value = {
+            "items": [{"id": "owner", "primary": True, "summary": "Pessoal"}]
+        }
+        self.service.events.return_value.list.return_value.execute.side_effect = [
+            {"items": [remote_event("first", iCalUID="shared-event")]},
+            {"items": [remote_event("second", iCalUID="shared-event")]},
+        ]
+        events = list_agenda()["events"]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(
+            events[0]["calendar_copies"],
+            [
+                {"account_email": "a@example.test", "calendar_id": "owner", "google_event_id": "first"},
+                {"account_email": "b@example.test", "calendar_id": "owner", "google_event_id": "second"},
+            ],
+        )
 
     def test_all_day_dates_sorting_and_past_filter(self):
         self.events([
@@ -203,3 +227,23 @@ class CalendarAgendaTests(unittest.TestCase):
         with patch("app.main.list_agenda", return_value={"events": []}) as listing:
             self.assertEqual(client.get("/api/agenda?from_date=2026-12-01").status_code, 200)
             listing.assert_called_once_with(date(2026, 12, 1))
+
+    def test_delete_agenda_event_deletes_every_consolidated_copy(self):
+        from fastapi.testclient import TestClient
+        from app.main import app
+        client = TestClient(app)
+        copies = [
+            {"account_email": "a@example.test", "calendar_id": "owner", "google_event_id": "first"},
+            {"account_email": "b@example.test", "calendar_id": "shared", "google_event_id": "second"},
+        ]
+        with (
+            patch("app.main.google_account_entries", return_value=[
+                {"account_email": "a@example.test"}, {"account_email": "b@example.test"},
+            ]),
+            patch("app.main.google_credentials", return_value=MagicMock()),
+            patch("app.main.delete_calendar_event") as delete,
+        ):
+            result = client.post("/api/agenda/delete", json={"copies": copies})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json(), {"deleted": 2})
+        self.assertEqual(delete.call_count, 2)

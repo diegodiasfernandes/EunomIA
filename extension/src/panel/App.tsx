@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ClockCounterClockwiseIcon, PlusIcon } from "@phosphor-icons/react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CalendarAgenda } from "./components/CalendarAgenda";
 import { AccountsSheet } from "./components/AccountsSheet";
 import { ApiErrorState } from "./components/ApiErrorState";
@@ -9,6 +10,7 @@ import { Composer } from "./components/Composer";
 import { ConversationView } from "./components/Conversation";
 import { DetailSheet } from "./components/DetailSheet";
 import { Header } from "./components/Header";
+import { MeetingNotice } from "./components/MeetingNotice";
 import { OverviewView, skippedAccounts } from "./components/Overview";
 import { ScanSheet } from "./components/ScanSheet";
 import { Tabs, type TabId } from "./components/Tabs";
@@ -19,8 +21,6 @@ import { PlanSheet } from "./components/Productivity";
 import { useProductivitySummary } from "./lib/productivity";
 import { useCalendarReconcile, useDashboard, useSyncEmails, useWorkspace } from "./lib/queries";
 import { api } from "./lib/api";
-import { PlusIcon } from "@phosphor-icons/react";
-import { Button } from "./components/ui";
 import type { ApprovalItem, ChatEventRef, Meeting, SyncRange, SyncResult } from "./lib/types";
 import { useChatSession } from "./lib/useChatSession";
 import { useGoogleConnect } from "./lib/useGoogleConnect";
@@ -62,7 +62,15 @@ function Panel({ google }: { google: ReturnType<typeof useGoogleConnect> }) {
     const [scanOpen, setScanOpen] = useState(false);
     const [planOpen, setPlanOpen] = useState(false);
     const [accountsOpen, setAccountsOpen] = useState(false);
+    const [chatHistoryOpen, setChatHistoryOpen] = useState(false);
     const [lastSync, setLastSync] = useState<SyncResult | null>(null);
+    const [meetingNotice, setMeetingNotice] = useState<{ id: number; count: number } | null>(null);
+    const dismissMeetingNotice = useCallback(() => setMeetingNotice(null), []);
+    const reviewMeetingNotice = useCallback(() => {
+        setMeetingNotice(null);
+        setApprovalFilter("pending");
+        setTab("approvals");
+    }, []);
     const [draft, setDraft] = useState("");
     const composerRef = useRef<HTMLTextAreaElement>(null);
     const mainRef = useRef<HTMLElement>(null);
@@ -104,6 +112,7 @@ function Panel({ google }: { google: ReturnType<typeof useGoogleConnect> }) {
 
     useEffect(() => {
         mainRef.current?.scrollTo({ top: 0 });
+        if (tab !== "chat") setChatHistoryOpen(false);
     }, [tab]);
 
     // Keep the open sheet in sync with refetched data; fall back to the snapshot once the item leaves the lists.
@@ -161,6 +170,9 @@ function Panel({ google }: { google: ReturnType<typeof useGoogleConnect> }) {
                 setLastSync(result);
                 setScanOpen(false);
                 const skipped = skippedAccounts(result);
+                if ((result.new_email_meetings ?? 0) > 0) {
+                    setMeetingNotice({ id: Date.now(), count: result.new_email_meetings ?? 0 });
+                }
                 if (result.pending_items > 0) {
                     setApprovalFilter("pending");
                     setTab("approvals");
@@ -266,48 +278,97 @@ function Panel({ google }: { google: ReturnType<typeof useGoogleConnect> }) {
                 syncing={sync.isPending}
                 onScan={() => setScanOpen(true)}
             />
+            <AnimatePresence>
+                {meetingNotice && (
+                    <MeetingNotice
+                        key={meetingNotice.id}
+                        count={meetingNotice.count}
+                        onReview={reviewMeetingNotice}
+                        onClose={dismissMeetingNotice}
+                    />
+                )}
+            </AnimatePresence>
             <Tabs
                 value={tab}
                 onChange={setTab}
                 approvals={pendingCount}
             />
 
-            {tab === "chat" && chat.messages.length > 0 && (
-                // MEL-02: fora da área rolável, sempre visível independentemente do tamanho da conversa.
-                <div className="flex shrink-0 justify-end border-b border-line bg-surface px-3 py-1">
-                    <Button variant="ghost" className="h-7 px-2 text-[12px]" onClick={() => void chat.reset()} disabled={chat.thinking}>
-                        <PlusIcon size={13} weight="bold" /> Nova conversa
-                    </Button>
-                </div>
-            )}
-
-            <main
-                ref={mainRef}
-                id="panel-view"
-                role="tabpanel"
-                aria-labelledby={`tab-${tab}`}
-                className="relative min-h-0 flex-1 overflow-y-auto bg-canvas"
-            >
-                {blockingError ? (
-                    <ApiErrorState
-                        error={blockingError}
-                        retrying={workspace.isFetching}
-                        onRetry={() => void workspace.refetch()}
-                    />
-                ) : (
-                    <AnimatePresence mode="wait" initial={false}>
-                        <motion.div
-                            key={tab}
-                            initial={{ opacity: 0, y: 6 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0, y: -4 }}
-                            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                        >
-                            {view}
-                        </motion.div>
-                    </AnimatePresence>
+            <div className="relative min-h-0 flex-1">
+                {tab === "chat" && (
+                    <>
+                        <div className="absolute right-3 top-3 z-30 flex items-center gap-1 rounded-control border border-line bg-surface/95 p-1 shadow-card backdrop-blur">
+                            <button
+                                type="button"
+                                aria-label="Ver conversas antigas"
+                                title="Conversas antigas"
+                                aria-expanded={chatHistoryOpen}
+                                onClick={() => setChatHistoryOpen((open) => !open)}
+                                className="grid size-8 place-items-center rounded-control text-ink-2 transition-colors hover:bg-sunken hover:text-ink"
+                            >
+                                <ClockCounterClockwiseIcon size={18} weight="bold" />
+                            </button>
+                            <button
+                                type="button"
+                                aria-label="Nova conversa"
+                                title="Nova conversa"
+                                disabled={chat.thinking}
+                                onClick={() => { setChatHistoryOpen(false); void chat.reset(); }}
+                                className="grid size-8 place-items-center rounded-control bg-accent text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.14)] transition-colors hover:bg-accent-hover disabled:pointer-events-none disabled:opacity-55"
+                            >
+                                <PlusIcon size={17} weight="bold" />
+                            </button>
+                        </div>
+                        {chatHistoryOpen && (
+                            <div className="absolute right-3 top-12 z-30 max-h-64 w-[min(280px,calc(100%-24px))] overflow-y-auto rounded-card border border-line bg-surface p-1.5 shadow-sheet">
+                                {chat.sessions.length ? chat.sessions.map((session) => (
+                                    <button
+                                        key={session.id}
+                                        type="button"
+                                        onClick={() => {
+                                            setChatHistoryOpen(false);
+                                            void chat.load(session.id);
+                                            setTab("chat");
+                                        }}
+                                        className="block w-full rounded-control px-3 py-2 text-left text-[12.5px] text-ink-2 hover:bg-sunken hover:text-ink"
+                                    >
+                                        <span className="block truncate">{session.title}</span>
+                                    </button>
+                                )) : (
+                                    <p className="px-3 py-2 text-[12.5px] text-ink-3">Nenhuma conversa antiga.</p>
+                                )}
+                            </div>
+                        )}
+                    </>
                 )}
-            </main>
+                <main
+                    ref={mainRef}
+                    id="panel-view"
+                    role="tabpanel"
+                    aria-labelledby={`tab-${tab}`}
+                    className="h-full overflow-y-auto bg-canvas"
+                >
+                    {blockingError ? (
+                        <ApiErrorState
+                            error={blockingError}
+                            retrying={workspace.isFetching}
+                            onRetry={() => void workspace.refetch()}
+                        />
+                    ) : (
+                        <AnimatePresence mode="wait" initial={false}>
+                            <motion.div
+                                key={tab}
+                                initial={{ opacity: 0, y: 6 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -4 }}
+                                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                            >
+                                {view}
+                            </motion.div>
+                        </AnimatePresence>
+                    )}
+                </main>
+            </div>
 
             <Composer
                 value={draft}
