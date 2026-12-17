@@ -113,6 +113,43 @@ class ChatEngineTests(unittest.TestCase):
         self.assertNotEqual(body["session_id"], previous)
         self.assertIsNone(self.last_context["draft"])
 
+    def test_context_keeps_last_15_messages(self):
+        self.say("Primeira mensagem", parsed("smalltalk"))
+
+        for index in range(1, 20):
+            role = "Usuário" if index % 2 else "EunomIA"
+            with connect() as connection:
+                connection.execute(
+                    "INSERT INTO chat_messages(session_id, role, text, payload_json, created_at) "
+                    "VALUES (?,?,?,?,?)",
+                    (self.session, "user" if role == "Usuário" else "assistant",
+                     f"Mensagem {index}", "{}", "2031-01-01"),
+                )
+
+        with patch("app.features.chat_engine.generate_natural_response", return_value="Posso ajudar com sua agenda."):
+            body = self.say("Mensagem atual", parsed("smalltalk"))
+        self.assertEqual(body["reply"], "Posso ajudar com sua agenda.")
+        recent = self.last_context["recent"]
+        self.assertLessEqual(len(recent), 15)
+        self.assertNotIn("Mensagem atual", [message["text"] for message in recent])
+
+    def test_active_draft_keeps_details_when_interpreter_misclassifies_as_agenda(self):
+        first = self.say(
+            "Quero criar uma reunião com Pedro",
+            parsed("create_meeting", title="Code review", participants=[{"name": "Pedro", "email": ""}]),
+        )
+        self.assertIn("Para qual dia", first["reply"])
+
+        tomorrow = self.say("amanhã", parsed("query_agenda", date="2031-05-14"))
+        self.assertIsNone(tomorrow["action"])
+        self.assertIn("horário", tomorrow["reply"])
+
+        confirm = self.say("às 15h, por uma hora", parsed(
+            "provide_details", time="15:00", duration_minutes=60,
+            participants=[{"name": "Pedro", "email": "pedro@exemplo.com"}],
+        ))
+        self.assertIn("Resumo", confirm["reply"])
+
     def test_summary_reports_local_conflicts_and_google_failures(self):
         self.add_event("Comitê", "2031-05-14T10:30:00-03:00", "2031-05-14T11:30:00-03:00")
         self.busy.side_effect = RuntimeError("offline")

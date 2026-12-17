@@ -20,8 +20,8 @@ from ..db import connect
 from ..mail_scan import parse_clock, scan_timezone
 from ..participants import valid_email
 
-RECENT_MESSAGES = 10
-SUMMARIZE_AFTER = 20
+CONTEXT_MESSAGES = 15
+SUMMARIZE_AFTER = CONTEXT_MESSAGES * 2
 WEEKDAYS = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]
 
 INTENTS = [
@@ -115,7 +115,7 @@ def _recent(session_id: str) -> list[dict]:
     with connect() as connection:
         rows = connection.execute(
             "SELECT role, text FROM chat_messages WHERE session_id=? AND summarized=0 ORDER BY id DESC LIMIT ?",
-            (session_id, RECENT_MESSAGES),
+            (session_id, CONTEXT_MESSAGES),
         ).fetchall()
     return [dict(row) for row in reversed(rows)]
 
@@ -129,7 +129,7 @@ def _maybe_summarize(session: dict) -> None:
         ).fetchall()
     if len(rows) <= SUMMARIZE_AFTER:
         return
-    old = rows[:-RECENT_MESSAGES]
+    old = rows[:-CONTEXT_MESSAGES]
     transcript = "\n".join(f"{'Usuário' if row['role'] == 'user' else 'EunomIA'}: {row['text']}" for row in old)
     try:
         summary = generate_natural_response(
@@ -630,6 +630,17 @@ def handle_message(session: dict, message: str) -> dict:
     }
     parsed = interpret(message, context)
     intent = parsed["intent"]
+
+    # Quando existe um rascunho ativo, respostas curtas são detalhes desse rascunho,
+    # não consultas independentes à agenda. Isso evita que o interpretador confunda
+    # "amanhã", "às 15h" ou "por uma hora" com uma consulta.
+    if draft and draft.get("status") in {"collecting", "ready"}:
+        has_detail = any(_text(parsed.get(key)) for key in (
+            "title", "description", "date", "time", "duration_minutes",
+            "participants", "responsible", "deadline_reference",
+        ))
+        if intent == "query_agenda" and has_detail:
+            intent = "provide_details"
 
     if intent in {"create_meeting", "create_deadline"}:
         kind = "meeting" if intent == "create_meeting" else "deadline"

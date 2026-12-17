@@ -63,7 +63,7 @@ class GoogleSyncRequest(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     session_id: str | None = None
-    history: list[str] = Field(default_factory=list, max_length=10)  # legado; a memória fica no servidor
+    history: list[str] = Field(default_factory=list, max_length=15)  # legado; a memória fica no servidor
 
 
 class EventConfirmationRequest(BaseModel):

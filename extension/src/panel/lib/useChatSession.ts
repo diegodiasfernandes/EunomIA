@@ -87,6 +87,12 @@ export function useChatSession(scope: string) {
 
     useEffect(() => {
         let active = true;
+        if (scope === "loading") {
+            setRestoring(true);
+            return () => {
+                active = false;
+            };
+        }
         setRestoring(true);
         void (async () => {
             try {
