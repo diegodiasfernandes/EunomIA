@@ -25,6 +25,16 @@ def gmail_thread_url(mailbox: str, thread_id: str) -> str | None:
     return f"https://mail.google.com/mail/u/0/{account}#all/{quote(thread_id)}"
 
 
+def append_gmail_link(description: str, gmail_url: str | None) -> str:
+    description = (description or "").strip()
+    if not gmail_url:
+        return description
+    if gmail_url in description:
+        return description
+    gmail_line = f"Gmail: {gmail_url}"
+    return f"{description}\n\n{gmail_line}" if description else gmail_line
+
+
 def record_origin(table: str, record_id: str) -> dict | None:
     with connect() as connection:
         row = connection.execute(f"SELECT * FROM {table} WHERE id=? AND user_id='demo'", (record_id,)).fetchone()

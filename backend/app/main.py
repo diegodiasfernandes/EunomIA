@@ -29,12 +29,13 @@ from .google_integration import (
     finish_oauth,
     integration_status,
     google_account_entries,
+    google_credentials,
     sync_google,
     update_calendar_event,
 )
 from .models import MeetingRecord, TaskDeadlineRecord
 from .calendar_sync import reconcile_calendar
-from .origin import record_origin
+from .origin import append_gmail_link, record_origin
 from .participants import valid_email
 
 app = FastAPI(
@@ -339,6 +340,11 @@ def review_event(event_id: UUID, request: EventReviewRequest):
                 _audit_decision(connection, "meeting", str(event_id), "cancellation_confirmed", previous, "cancelled")
                 return {"id": str(event_id), "status": "cancelled", "calendar_synced": bool(staged["provider_id"])}
             payload = json.loads(staged["pending_payload"])
+            origin = record_origin("events", str(event_id))
+            payload["description"] = append_gmail_link(
+                payload.get("description", ""),
+                origin["gmail_url"] if origin else None,
+            )
             try:
                 links = connection.execute(
                     "SELECT account_email, provider_id, calendar_id FROM event_calendar_links WHERE event_id=?",
@@ -533,10 +539,15 @@ def review_event(event_id: UUID, request: EventReviewRequest):
             connected = [entry["account_email"] for entry in google_account_entries()]
             target_account = _target_account(request.calendar_account, event["inbox_email"], connected)
             attendees = _clean_attendees(request.attendees or [], target_account)
+            origin = record_origin("events", str(event_id))
+            calendar_description = append_gmail_link(
+                event["description"] or "",
+                origin["gmail_url"] if origin else None,
+            )
             try:
                 created_events = create_calendar_event(
                     title=event["title"],
-                    description=event["description"],
+                    description=calendar_description,
                     starts_at=datetime.fromisoformat(event["starts_at"]),
                     ends_at=datetime.fromisoformat(event["ends_at"]),
                     location=event["location"],
@@ -566,7 +577,7 @@ def review_event(event_id: UUID, request: EventReviewRequest):
                 UPDATE events
                 SET status = 'confirmed', provider_id = COALESCE(?, provider_id), updated_at = ?,
                     duplicate_candidates_json='[]', review_only=0,
-                    attendees_json = ?, calendar_account = ?
+                    attendees_json = ?, calendar_account = ?, description = ?
                 WHERE id = ? AND user_id = 'demo'
                   AND status IN ('pending', 'detected')
                 """,
@@ -575,6 +586,7 @@ def review_event(event_id: UUID, request: EventReviewRequest):
                     datetime.now(ZoneInfo("America/Fortaleza")).isoformat(),
                     json.dumps(attendees if calendar_event_id else []),
                     target_account or "",
+                    calendar_description,
                     str(event_id),
                 ),
             )
@@ -1130,6 +1142,43 @@ def agenda(from_date: date | None = None):
 class GoogleDisconnectRequest(BaseModel):
     expected_email: str = Field(min_length=1)
     confirmed: Literal[True]
+
+
+class GoogleAgendaCalendarCopy(BaseModel):
+    account_email: str = ""
+    calendar_id: str = Field(min_length=1)
+    google_event_id: str = Field(min_length=1)
+
+
+class GoogleAgendaDeleteRequest(BaseModel):
+    copies: list[GoogleAgendaCalendarCopy] = Field(min_length=1)
+
+
+@app.post("/api/agenda/delete")
+@account_operation
+def delete_agenda_event(request: GoogleAgendaDeleteRequest):
+    try:
+        accounts = {entry["account_email"].casefold() for entry in google_account_entries()}
+        if any(copy.account_email.casefold() not in accounts for copy in request.copies):
+            raise HTTPException(status_code=403, detail="A conta Google deste evento não está conectada.")
+        if any(google_credentials(copy.account_email or None) is None for copy in request.copies):
+            raise HTTPException(status_code=403, detail="Reconecte sua conta Google para excluir eventos.")
+        deleted = 0
+        for copy in request.copies:
+            delete_calendar_event(
+                copy.google_event_id,
+                calendar_id=copy.calendar_id,
+                account_email=copy.account_email or None,
+            )
+            deleted += 1
+    except HTTPException:
+        raise
+    except (HttpError, GoogleAuthError, OSError) as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Não foi possível excluir o evento no Google Agenda. Verifique a permissão da conta e tente novamente.",
+        ) from error
+    return {"deleted": deleted}
 
 
 @app.post("/api/integrations/google/disconnect")

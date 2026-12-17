@@ -3,6 +3,7 @@ import type {
     AgendaPage,
     ChatHistory,
     ChatResponse,
+    CalendarEvent,
     ReconcileResult,
     RecordOrigin,
     Dashboard,
@@ -79,6 +80,8 @@ export const api = {
     agenda: (from: string | null) =>
         http.get<AgendaPage>("/api/agenda", { params: from ? { from_date: from } : {}, timeout: 90_000 })
             .then((r) => r.data),
+    deleteAgendaEvent: (copies: CalendarEvent["calendar_copies"]) =>
+        http.post<{ deleted: number }>("/api/agenda/delete", { copies }).then((r) => r.data),
     dashboard: () => http.get<Dashboard>("/api/dashboard").then((r) => {
         activeConnection = r.data.google.connection_id ?? (r.data.google.connected ? "legacy" : "offline");
         return r.data;

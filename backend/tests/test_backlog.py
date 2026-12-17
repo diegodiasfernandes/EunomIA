@@ -21,7 +21,7 @@ from app.calendar_sync import reconcile_calendar
 from app.db import connect, initialize_database
 from app.google_integration import SCOPES, create_calendar_event, delete_calendar_event, sync_google
 from app.main import app
-from app.origin import record_origin
+from app.origin import append_gmail_link, record_origin
 from app.participants import candidates
 
 
@@ -50,6 +50,17 @@ class TempDatabase(unittest.TestCase):
                 "INSERT INTO integrations(name, credentials_json, account_email, account_name, connection_id) VALUES (?,?,?,?,?)",
                 ("google:" + email, json.dumps(credentials), email, "", str(uuid4())),
             )
+
+
+class GmailDescriptionTests(unittest.TestCase):
+    def test_appends_gmail_link_once(self):
+        url = "https://mail.google.com/mail/u/0/#all/atlas"
+        result = append_gmail_link("Alinhamento", url)
+        self.assertEqual(result, "Alinhamento\n\nGmail: " + url)
+        self.assertEqual(append_gmail_link(result, url), result)
+
+    def test_without_gmail_origin_keeps_description(self):
+        self.assertEqual(append_gmail_link("Alinhamento", None), "Alinhamento")
 
 
 class ParticipantTests(unittest.TestCase):

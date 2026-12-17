@@ -84,6 +84,7 @@ export interface CalendarEvent {
     google_event_id: string;
     local_id: string | null;
     origin: "google" | "eunomia";
+    has_origin?: boolean;
     title: string;
     description: string;
     starts_at: string;
@@ -97,6 +98,11 @@ export interface CalendarEvent {
     url: string | null;
     account_email: string;
     accounts?: string[];
+    calendar_copies: {
+        account_email: string;
+        calendar_id: string;
+        google_event_id: string;
+    }[];
 }
 
 export interface AgendaPage {
