@@ -46,6 +46,7 @@ function mount() {
     const frame = document.createElement("iframe");
     frame.src = panelUrl;
     frame.title = "Assistente EunomIA";
+    frame.allow = "microphone";
     panel.append(frame);
 
     root.append(style, launcher, panel);
