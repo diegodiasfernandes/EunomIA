@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -661,6 +662,16 @@ def run_phase(profile, mode, script):
 def main():
     if not (DIST / "manifest.json").exists():
         raise SystemExit("Rode `npm run build` em extension antes.")
+    # A extensão compilada fala com localhost:8000. Se outra API já ocupa a porta (por exemplo, a
+    # EunomIA do dia a dia, com contas Google reais), o servidor de teste não sobe e o painel
+    # passaria a conversar com ela. Por isso, a homologação não começa com a porta ocupada.
+    try:
+        socket.create_connection(("localhost", 8000), timeout=1).close()
+    except OSError:
+        pass
+    else:
+        raise SystemExit("A porta 8000 já está em uso. Pare a API da EunomIA antes da homologação: "
+                         "a extensão testada chamaria essa API, com dados e contas reais.")
     seed()
     active = patches()
     for item in active:
@@ -674,6 +685,12 @@ def main():
         if server.started:
             break
         time.sleep(.1)
+    if not server.started:
+        server.should_exit = True
+        stats.shutdown()
+        for item in active:
+            item.stop()
+        raise SystemExit("A API de teste não subiu na porta 8000; homologação interrompida sem abrir a extensão.")
     common = COMMON.replace("%STATS%", str(stats.server_port))
     output = {"date": NOW.isoformat(), "phases": {}}
     try:
