@@ -119,6 +119,27 @@ class ChatEngineTests(unittest.TestCase):
         self.assertNotEqual(body["session_id"], previous)
         self.assertIsNone(self.last_context["draft"])
 
+    def test_chat_sessions_lists_sessions_in_the_active_account_scope(self):
+        session_id = str(uuid4())
+        with connect() as connection:
+            connection.execute(
+                "INSERT INTO chat_sessions(id, scope, summary, updated_at) VALUES (?, ?, ?, ?)",
+                (session_id, "offline", "", "2031-01-01T00:00:00"),
+            )
+            connection.execute(
+                "INSERT INTO chat_messages(session_id, role, text, created_at) VALUES (?, ?, ?, ?)",
+                (session_id, "user", "Planejar a semana", "2031-01-01T00:00:00"),
+            )
+
+        response = self.client.get("/api/chat/sessions")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["sessions"], [{
+            "id": session_id,
+            "title": "Planejar a semana",
+            "updated_at": "2031-01-01T00:00:00",
+        }])
+
     def test_context_keeps_last_15_messages(self):
         self.say("Primeira mensagem", parsed("smalltalk"))
 

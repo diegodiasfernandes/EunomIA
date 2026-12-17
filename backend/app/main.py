@@ -12,7 +12,7 @@ from google.auth.exceptions import GoogleAuthError
 from googleapiclient.errors import HttpError
 from pydantic import BaseModel, Field
 
-from .account_session import account_operation, expected_connection
+from .account_session import account_operation, connection_token, expected_connection
 from .mail_scan import scan_timezone
 from .google_accounts import AccountChangedError, disconnect_google
 from .calendar_agenda import AgendaAuthorizationError, list_agenda
