@@ -37,6 +37,16 @@ LIST_ITEM = re.compile(r"^\s*(\d{1,2}[.)]|[-•*])\s+(\S.*)$")
 STATUS_FILTERS = ["", "pending", "confirmed", "cancelled", "done", "overdue", "all"]
 SELECTORS = ["", "first", "last", "earliest", "latest", "all", "active"]
 TIME_WINDOWS = ["", *WINDOWS]
+
+
+def _choices(values: list[str]) -> list[str]:
+    """Valores de enum aceitos pelo Gemini: a API recusa (HTTP 400) qualquer opção vazia.
+
+    O "vazio" desses campos é a ausência do campo, que o código já trata como "".
+    """
+    return [value for value in values if value]
+
+
 GENERIC_TITLES = {"call", "reunião", "reuniao", "meeting", "encontro", "conversa", "papo", "bate-papo",
                   "reunião rápida", "reuniao rapida", "compromisso", "evento"}
 COMMAND_PREFIX = re.compile(
@@ -82,21 +92,23 @@ CHAT_SCHEMA = {
         "range_end": {"type": "STRING", "description": "YYYY-MM-DD para consultas de agenda"},
         "event_refs": {"type": "ARRAY", "items": {"type": "STRING"},
                        "description": "IDs (campo ref) dos compromissos citados, somente das listas fornecidas."},
-        "selector": {"type": "STRING", "enum": SELECTORS,
-                     "description": "Referência posicional à última lista exibida ou ao registro ativo."},
-        "status_filter": {"type": "STRING", "enum": STATUS_FILTERS,
-                          "description": "Situação pedida numa consulta; vazio quando não houver."},
-        "record_type": {"type": "STRING", "enum": ["", "meeting", "task"],
-                        "description": "Tipo pedido numa consulta: reuniões, tarefas ou vazio para ambos."},
+        "selector": {"type": "STRING", "enum": _choices(SELECTORS),
+                     "description": "Referência posicional à última lista exibida ou ao registro ativo; omita se não houver."},
+        "status_filter": {"type": "STRING", "enum": _choices(STATUS_FILTERS),
+                          "description": "Situação pedida numa consulta; omita quando não houver."},
+        "record_type": {"type": "STRING", "enum": ["meeting", "task"],
+                        "description": "Tipo pedido numa consulta: meeting quando citar reuniões, compromissos ou "
+                                       "eventos; task quando citar tarefas ou prazos; omita só se não citar nenhum."},
         "date_hint": {"type": "STRING", "description": "Período vago de dia citado (ex.: semana que vem)."},
-        "time_window": {"type": "STRING", "enum": TIME_WINDOWS,
-                        "description": "Faixa vaga de horário citada; vazio se houver horário exato."},
+        "time_window": {"type": "STRING", "enum": _choices(TIME_WINDOWS),
+                        "description": "Faixa vaga de horário citada; omita se houver horário exato ou nenhum."},
         "other_requests": {"type": "ARRAY", "items": {"type": "STRING"},
                            "description": "Outros pedidos distintos da mesma mensagem, cada um reescrito como um pedido "
                                           "completo e independente; vazio se só houver um."},
         "query": {"type": "STRING", "description": "Pergunta a pesquisar nos e-mails (search_emails)."},
         "person": {"type": "STRING", "description": "Nome ou e-mail da pessoa citada em pedidos a terceiros e cobranças."},
-        "recurrence": {"type": "STRING", "enum": RECURRENCES, "description": "Repetição de um lembrete."},
+        "recurrence": {"type": "STRING", "enum": _choices(RECURRENCES),
+                       "description": "Repetição de um lembrete; omita fora de lembretes."},
         "weekday": {"type": "NUMBER", "description": "0=segunda ... 6=domingo para lembrete semanal; -1 se não citado."},
         "monthday": {"type": "NUMBER", "description": "Dia do mês para lembrete mensal; 0 se não citado."},
         "snooze_until": {"type": "STRING", "description": "YYYY-MM-DDTHH:MM até quando adiar (snooze_item)."},
@@ -1556,7 +1568,8 @@ def _productivity_turn(intent: str, parsed: dict, state: dict, known: list[dict]
                 lines.append(f"• {entry['title']}: sem horário livre antes do prazo")
         warning = f"\n\n{plan['warning']}" if plan.get("warning") else ""
         return {"reply": "Sugestão de horários para as suas tarefas:\n" + "\n".join(lines)
-                         + "\n\nNada foi reservado. Em “Planejar tarefas”, na Visão geral, você reserva os blocos que quiser."
+                         + "\n\nNada foi reservado. Toque em “Ver e reservar horários” para ajustar a duração e reservar "
+                           "os blocos que quiser."
                          + warning, "action": "plan", "plan": plan}
 
     if intent == "create_reminder":

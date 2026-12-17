@@ -14,7 +14,7 @@ import {
 } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { formatDue, formatShortDay, formatTime, plural } from "../lib/format";
+import { formatDue, formatDuration, formatShortDay, formatTime, plural } from "../lib/format";
 import {
     productivityApi,
     useAddPreparation,
@@ -97,11 +97,27 @@ function Card({ icon, title, aside, children }: { icon: ReactNode; title: string
 
 // --------------------------------------------------------------------------- lembretes
 
-export function RemindersCard({ enabled }: { enabled: boolean }) {
+export function RemindersCard({ enabled, onAsk }: { enabled: boolean; onAsk?: (text: string) => void }) {
     const reminders = useReminders(enabled);
     const { complete, remove } = useReminderActions();
     const toast = useToast();
-    const items = (reminders.data ?? []).filter((item) => !item.snoozed);
+    if (!reminders.data) return null;
+    if (!reminders.data.length) {
+        return (
+            <Card icon={<AlarmIcon size={18} />} title="Lembretes">
+                <p className="text-[12.5px] leading-relaxed text-ink-3">
+                    Peça na conversa, inclusive com repetição: “me lembre toda segunda às 9h de…”. Na hora, o lembrete
+                    aparece aqui e no ícone da extensão.
+                </p>
+                {onAsk && (
+                    <Button className="mt-3 w-full" onClick={() => onAsk("Me lembre ")}>
+                        <AlarmIcon size={15} /> Criar lembrete na conversa
+                    </Button>
+                )}
+            </Card>
+        );
+    }
+    const items = reminders.data.filter((item) => !item.snoozed);
     if (!items.length) return null;
     const due = items.filter((item) => item.due);
     const shown = (due.length ? due : items).slice(0, 4);
@@ -154,7 +170,18 @@ export function FollowupsCard({ enabled }: { enabled: boolean }) {
     const status = useFollowupStatus();
     const toast = useToast();
     const [drafting, setDrafting] = useState<Followup | null>(null);
-    const items = (followups.data ?? []).filter((item) => !item.snoozed);
+    if (!enabled || !followups.data) return null;
+    if (!followups.data.length) {
+        return (
+            <Card icon={<HourglassMediumIcon size={18} />} title="Aguardando terceiros">
+                <p className="text-[12.5px] leading-relaxed text-ink-3">
+                    Quando você pede algo a alguém por e-mail (“pode me enviar… até sexta?”), a varredura traz o pedido
+                    para cá, com o tempo de espera e uma cobrança pronta para revisar.
+                </p>
+            </Card>
+        );
+    }
+    const items = followups.data.filter((item) => !item.snoozed);
     if (!items.length) return null;
 
     return (
@@ -273,6 +300,8 @@ export function PlanCard({ onOpen }: { onOpen: () => void }) {
     );
 }
 
+const ESTIMATES = [15, 30, 45, 60, 90, 120, 180, 240, 360, 480];
+
 const PLAN_NOTE: Record<PlanEntry["result"], string> = {
     scheduled: "",
     no_due: "sem prazo",
@@ -286,16 +315,26 @@ export function PlanSheet({ onClose }: { onClose: () => void }) {
     const [plan, setPlan] = useState<TaskPlan | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [reserved, setReserved] = useState<Set<string>>(new Set());
+    const [reload, setReload] = useState(0);
+    const [estimating, setEstimating] = useState<string | null>(null);
     const reserve = useReserveBlock();
     const toast = useToast();
 
     useEffect(() => {
         let active = true;
-        setPlan(null);
         setError(null);
         productivityApi.plan(days).then((result) => active && setPlan(result)).catch((reason: Error) => active && setError(reason.message));
         return () => { active = false; };
-    }, [days]);
+    }, [days, reload]);
+
+    /** Ajusta a duração estimada e refaz o plano com ela (o padrão é 1 hora por tarefa). */
+    function changeEstimate(entry: PlanEntry, minutes: number) {
+        setEstimating(entry.task_id);
+        productivityApi.estimate(entry.task_id, minutes)
+            .then(() => setReload((value) => value + 1))
+            .catch((reason: Error) => toast("danger", reason.message))
+            .finally(() => setEstimating(null));
+    }
 
     return (
         <div className="absolute inset-0 z-20 flex flex-col justify-end"
@@ -315,7 +354,7 @@ export function PlanSheet({ onClose }: { onClose: () => void }) {
                 </div>
                 <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Período">
                     {[3, 5, 10].map((value) => (
-                        <button key={value} type="button" aria-pressed={days === value} onClick={() => setDays(value)}
+                        <button key={value} type="button" aria-pressed={days === value} onClick={() => { setPlan(null); setDays(value); }}
                             className={cn("h-8 flex-auto rounded-full border px-3 text-[12.5px]",
                                 days === value ? "border-accent bg-accent-soft text-accent-ink" : "border-line-strong text-ink-2")}>
                             {value} dias
@@ -341,6 +380,17 @@ export function PlanSheet({ onClose }: { onClose: () => void }) {
                                             {PLAN_NOTE[entry.result]}
                                         </span>
                                     )}
+                                    <label className="mt-1 flex items-center gap-1.5 text-[11.5px] text-ink-3">
+                                        Duração
+                                        <select value={entry.estimate_minutes} disabled={estimating !== null}
+                                            aria-label={`Duração estimada de ${entry.title}`}
+                                            onChange={(event) => changeEstimate(entry, Number(event.target.value))}
+                                            className="h-7 rounded-control border border-line-strong bg-surface px-1.5 text-[12px] text-ink disabled:opacity-55">
+                                            {[...new Set([...ESTIMATES, entry.estimate_minutes])].sort((a, b) => a - b).map((minutes) => (
+                                                <option key={minutes} value={minutes}>{formatDuration(minutes)}</option>
+                                            ))}
+                                        </select>
+                                    </label>
                                 </span>
                                 {entry.slot_start && (
                                     <Button className="h-8 px-2.5 text-[12.5px]" disabled={reserved.has(entry.task_id) || reserve.isPending}

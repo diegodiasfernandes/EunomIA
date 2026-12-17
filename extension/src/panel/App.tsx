@@ -90,8 +90,8 @@ function Panel({ google }: { google: ReturnType<typeof useGoogleConnect> }) {
     const attentionCount = pendingCount + (summary.data?.reminders_due ?? 0) + (summary.data?.followups_overdue ?? 0);
 
     useEffect(() => {
-        if (!workspace.isLoading) notifyPendingCount(attentionCount);
-    }, [attentionCount, workspace.isLoading]);
+        if (!workspace.isLoading) notifyPendingCount(attentionCount, pendingCount);
+    }, [attentionCount, pendingCount, workspace.isLoading]);
 
     useEffect(() => onPanelVisible(() => void client.invalidateQueries()), [client]);
     useEffect(() => onAutoScanResult(() => void client.invalidateQueries()), [client]);
@@ -191,6 +191,17 @@ function Panel({ google }: { google: ReturnType<typeof useGoogleConnect> }) {
         });
     }
 
+    /** Exemplo de comando levado ao campo da conversa; o usuário completa e decide enviar. */
+    function askInChat(text: string) {
+        setDraft(text);
+        setTab("chat");
+        requestAnimationFrame(() => {
+            const field = composerRef.current;
+            field?.focus();
+            field?.setSelectionRange(text.length, text.length);
+        });
+    }
+
     function sendMessage(text: string) {
         chat.send(text);
         setDraft("");
@@ -221,6 +232,7 @@ function Panel({ google }: { google: ReturnType<typeof useGoogleConnect> }) {
                 onAgenda={() => setTab("agenda")}
                 onOpenMeeting={openMeeting}
                 onPlan={() => setPlanOpen(true)}
+                onAsk={askInChat}
             />
         );
     } else if (tab === "approvals") {
@@ -266,6 +278,7 @@ function Panel({ google }: { google: ReturnType<typeof useGoogleConnect> }) {
                     composerRef.current?.focus();
                 }}
                 onSend={sendMessage}
+                onPlan={() => setPlanOpen(true)}
             />
         );
     }

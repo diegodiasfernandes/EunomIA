@@ -32,6 +32,10 @@ export const productivityApi = {
     reserve: (taskId: string, startsAt: string, endsAt: string) =>
         http.post<{ event_id: string; title: string }>("/api/planning/reserve",
             { task_id: taskId, starts_at: startsAt, ends_at: endsAt }, { timeout: 45_000 }).then((r) => r.data),
+    /** Duração estimada usada pelo planejamento (15 a 480 minutos). */
+    estimate: (taskId: string, minutes: number) =>
+        http.post<{ id: string; estimate_minutes: number }>(`/api/tasks/${taskId}/estimate`, { estimate_minutes: minutes })
+            .then((r) => r.data),
 };
 
 export const productivityKeys = {

@@ -67,7 +67,45 @@ async function runAutoScan() {
         outcome = { ok: false, status: 0, message: "API indisponível" };
     }
     await chrome.storage.local.set({ [AUTO_SCAN_RESULT_KEY]: { ...outcome, at: Date.now() } });
+    // Pendências novas entram no selo mesmo com o painel fechado; ao abrir, o painel recalcula a conta exata.
+    const found = outcome.ok ? Number(outcome.pending_items) || 0 : 0;
+    if (found) {
+        const stored = (await chrome.storage.local.get(BADGE_APPROVALS_KEY))[BADGE_APPROVALS_KEY] as number | undefined;
+        await chrome.storage.local.set({ [BADGE_APPROVALS_KEY]: (stored ?? 0) + found });
+    }
+    await refreshBadge();
 }
+
+// Selo do ícone com o painel fechado: lembretes que chegam na hora e pedidos a terceiros que vencem.
+// Mesma conta do painel: aprovações pendentes (guardadas por ele) + lembretes vencidos + pedidos atrasados.
+const BADGE_ALARM = "eunomia-badge";
+const BADGE_APPROVALS_KEY = "eunomia.badge.approvals";
+
+async function refreshBadge() {
+    let summary: { reminders_due?: number; followups_overdue?: number };
+    try {
+        const response = await fetch(`${API_URL}/api/productivity/summary`);
+        if (!response.ok) return;
+        summary = await response.json();
+    } catch {
+        return; // API fora do ar: mantém o selo atual
+    }
+    const approvals = ((await chrome.storage.local.get(BADGE_APPROVALS_KEY))[BADGE_APPROVALS_KEY] as number | undefined) ?? 0;
+    const count = approvals + (summary.reminders_due ?? 0) + (summary.followups_overdue ?? 0);
+    await chrome.action.setBadgeText({ text: count > 0 ? (count > 99 ? "99+" : String(count)) : "" });
+    await chrome.action.setBadgeBackgroundColor({ color: "#1a6fe0" });
+}
+
+async function scheduleBadge() {
+    if (!(await chrome.alarms.get(BADGE_ALARM))) await chrome.alarms.create(BADGE_ALARM, { delayInMinutes: 1, periodInMinutes: 1 });
+    await refreshBadge();
+}
+
+chrome.runtime.onInstalled.addListener(() => void scheduleBadge());
+chrome.runtime.onStartup.addListener(() => void scheduleBadge());
+chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === BADGE_ALARM) void refreshBadge();
+});
 
 chrome.runtime.onInstalled.addListener(() => void scheduleAutoScan());
 chrome.runtime.onStartup.addListener(() => void scheduleAutoScan());

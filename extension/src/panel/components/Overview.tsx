@@ -222,6 +222,7 @@ export function OverviewView({
     onAgenda,
     onOpenMeeting,
     onPlan,
+    onAsk,
 }: {
     google: GoogleStatus | undefined;
     approvals: ApprovalItem[];
@@ -238,6 +239,8 @@ export function OverviewView({
     onAgenda: () => void;
     onOpenMeeting: (meeting: Meeting) => void;
     onPlan: () => void;
+    /** Leva um exemplo para o campo da conversa, sem enviar. */
+    onAsk?: (text: string) => void;
 }) {
     if (loading) {
         return (
@@ -263,7 +266,7 @@ export function OverviewView({
                 onReview={onReview}
                 onConflicts={onConflicts}
             />
-            <RemindersCard enabled />
+            <RemindersCard enabled onAsk={onAsk} />
             <FollowupsCard enabled={Boolean(google?.connected)} />
             <ScanCard
                 connected={Boolean(google?.connected)}

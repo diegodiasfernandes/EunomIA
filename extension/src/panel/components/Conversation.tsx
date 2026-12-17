@@ -24,10 +24,14 @@ import { ItemMeta } from "./item-parts";
 import { useToast } from "./Toast";
 import { Button, Pill, cn } from "./ui";
 
+// Exemplos que só preenchem o campo; nada é enviado sem o usuário tocar em Enviar.
 const SUGGESTIONS = [
     "Quero marcar uma reunião com a Mariana",
     "O que eu tenho amanhã?",
     "Preciso entregar o relatório até sexta",
+    "O que estou aguardando?",
+    "Me lembre toda segunda às 9h de enviar o relatório",
+    "Organize minhas tarefas pela agenda",
 ];
 
 const STATUS_LABEL: Record<string, string> = {
@@ -290,6 +294,7 @@ export function ConversationView({
     onReview,
     onOpen,
     onSend,
+    onPlan,
 }: {
     messages: ChatMessage[];
     thinking: boolean;
@@ -301,6 +306,7 @@ export function ConversationView({
     onReview: () => void;
     onOpen: (event: ChatEventRef) => void;
     onSend: (text: string) => void;
+    onPlan?: () => void;
 }) {
     const end = useRef<HTMLDivElement>(null);
     const [draftFor, setDraftFor] = useState<{ id: string; title: string; draft?: FollowupDraft } | null>(null);
@@ -444,6 +450,11 @@ export function ConversationView({
                         {message.briefingEventId && (
                             <Button className="mt-2" onClick={() => onOpen({ ref: message.briefingEventId!, title: "", starts_at: "", status: "", source: "eunomia" } as ChatEventRef)}>
                                 Abrir a reunião
+                            </Button>
+                        )}
+                        {message.plan && onPlan && (
+                            <Button className="mt-2" onClick={onPlan}>
+                                <CalendarPlusIcon size={14} /> Ver e reservar horários
                             </Button>
                         )}
                         {message.queued && message.id === messages[messages.length - 1]?.id && (

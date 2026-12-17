@@ -35,6 +35,8 @@ export interface ChatMessage {
     sources?: EmailSource[];
     queued?: string[];
     briefingEventId?: string;
+    /** Resposta de planejamento: oferece abrir "Planejar tarefas" para reservar os blocos. */
+    plan?: boolean;
 }
 
 const SAVED_LABEL: Partial<Record<NonNullable<ChatResponse["action"]>, string>> = {
@@ -92,6 +94,7 @@ function toMessage(role: "user" | "assistant", text: string, payload: Partial<Ch
     if (payload.sources?.length) message.sources = payload.sources;
     if (payload.queued_requests?.length) message.queued = payload.queued_requests;
     if (payload.action === "briefing" && payload.event_id) message.briefingEventId = payload.event_id;
+    if (payload.action === "plan" && payload.plan?.plan.some((entry) => entry.slot_start)) message.plan = true;
     return message;
 }
 

@@ -128,6 +128,10 @@ backend\.venv\Scripts\python.exe extension\tests\quality_e2e.py
 
 Cobre varredura com 24 horas por padrão, revalidação de conflitos na confirmação, cancelamento pelos detalhes, cards do chat que abrem o registro, card atualizado após remarcação, filtro de situação, botão Nova conversa fixo e captura pelo menu de contexto. Em Linux e macOS, use `backend/.venv/bin/python`; o caminho do Chrome pode ser informado em `CHROME_PATH`. `EUNOMIA_WINDOW` (padrão `420,900`) define o tamanho do painel.
 
+No mesmo modelo, `extension\tests\productivity_e2e.py` cobre as funcionalidades de produtividade e `extension\tests\discoverability_e2e.py` cobre como elas se apresentam antes do primeiro uso: cartões de lembretes e de pedidos a terceiros com instruções, exemplos de comandos na conversa vazia, duração da tarefa no planejamento e o atalho da resposta de planejamento do chat para **Planejar tarefas**.
+
+Com o painel fechado, o service worker atualiza o selo do ícone a cada minuto (aprovações pendentes registradas pelo painel + lembretes vencidos + pedidos a terceiros atrasados) e soma as pendências novas da varredura automática.
+
 ## Contas Google
 
 Clique no avatar ou no e-mail do cabeçalho para abrir **Contas conectadas**. **Desconectar** pede confirmação antes de chamar `POST /api/integrations/google/disconnect` com `expected_email` e `confirmed: true`. O backend revoga a autorização no Google, remove os tokens locais e invalida tentativas OAuth pendentes. Se a revogação falhar, retorna erro e preserva a conexão local para nova tentativa. Eventos, e-mails e tarefas no Google não são apagados; as credenciais OAuth da aplicação permanecem intactas.

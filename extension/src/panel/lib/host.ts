@@ -1,9 +1,16 @@
 // O painel roda apenas no painel lateral do Chrome (BUG-04): sem iframe injetado nas páginas.
 
-export function notifyPendingCount(count: number) {
+// O service worker usa este número para manter o selo certo com o painel fechado (lembretes que vencem,
+// varredura automática); ele soma lembretes vencidos e pedidos atrasados como o painel faz.
+export const BADGE_APPROVALS_KEY = "eunomia.badge.approvals";
+
+export function notifyPendingCount(count: number, approvals?: number) {
     if (typeof chrome !== "undefined" && chrome.action?.setBadgeText) {
         void chrome.action.setBadgeText({ text: count > 0 ? (count > 99 ? "99+" : String(count)) : "" });
         void chrome.action.setBadgeBackgroundColor?.({ color: "#1a6fe0" });
+    }
+    if (approvals !== undefined && typeof chrome !== "undefined" && chrome.storage?.local) {
+        void chrome.storage.local.set({ [BADGE_APPROVALS_KEY]: approvals });
     }
 }
 
