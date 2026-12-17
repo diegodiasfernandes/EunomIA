@@ -171,6 +171,12 @@ export interface ChatHistory {
     }[];
 }
 
+export interface ChatSessionSummary {
+    id: string;
+    title: string;
+    updated_at: string;
+}
+
 export interface TimelineEntry {
     message_id: string;
     author: string;

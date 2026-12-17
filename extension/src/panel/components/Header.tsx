@@ -1,5 +1,4 @@
-import { ArrowsClockwiseIcon, EnvelopeSimpleIcon, SparkleIcon, XIcon } from "@phosphor-icons/react";
-import { isEmbedded, requestClose } from "../lib/host";
+import { ArrowsClockwiseIcon, EnvelopeSimpleIcon, SparkleIcon } from "@phosphor-icons/react";
 import type { GoogleStatus } from "../lib/types";
 import { IconButton } from "./ui";
 
@@ -49,11 +48,6 @@ export function Header({
                     <EnvelopeSimpleIcon size={19} />
                 )}
             </IconButton>
-            {isEmbedded && (
-                <IconButton label="Fechar" onClick={requestClose}>
-                    <XIcon size={18} />
-                </IconButton>
-            )}
         </header>
     );
 }

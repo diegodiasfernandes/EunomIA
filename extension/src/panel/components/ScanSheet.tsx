@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { toDateInput } from "../lib/format";
 import { Button, IconButton, cn } from "./ui";
 
-const PRESETS = [7, 15, 30];
+const PRESETS = [1, 7, 15, 30];
 
 function daysAgo(days: number) {
     const date = new Date();
@@ -139,7 +139,7 @@ export function ScanSheet({
                                                     : "bg-surface text-ink-2 ring-1 ring-line-strong hover:text-ink",
                                             )}
                                         >
-                                            Últimos {days} dias
+                                            {days === 1 ? "Último dia" : `Últimos ${days} dias`}
                                         </button>
                                     );
                                 })}

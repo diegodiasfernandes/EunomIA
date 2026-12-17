@@ -2,6 +2,7 @@ import axios, { isAxiosError } from "axios";
 import type {
     AgendaPage,
     ChatHistory,
+    ChatSessionSummary,
     ChatResponse,
     CalendarEvent,
     ReconcileResult,
@@ -148,6 +149,9 @@ export const api = {
 
     chatHistory: (sessionId: string) =>
         http.get<ChatHistory>(path("/api/chat", sessionId)).then((r) => r.data),
+
+    chatSessions: () =>
+        http.get<{ sessions: ChatSessionSummary[] }>("/api/chat/sessions").then((r) => r.data.sessions),
 
     chatNote: (sessionId: string, text: string) =>
         http.post(`${path("/api/chat", sessionId)}/notes`, { text }).then((r) => r.data),

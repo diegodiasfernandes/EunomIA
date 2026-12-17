@@ -262,7 +262,8 @@ window.addEventListener('load',async()=>{
   steps.push('EV-01 agenda consolidada + filtro por conta');
 
   tab('Conversa').click();
-  await say('Quero marcar uma reunião com a Mariana','Para qual dia?');
+  await say('Quero marcar uma reunião com a Mariana','objetivo ou contexto');
+  await say('Alinhamento do projeto','Para qual dia?');
   await say('Quarta-feira','Qual horário e duração');
   await say('Às 15h, por uma hora','e-mail de Mariana');
   await say('mariana@exemplo.com','Posso enviar para aprovações?');

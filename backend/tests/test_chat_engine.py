@@ -62,25 +62,31 @@ class ChatEngineTests(unittest.TestCase):
     def test_guided_creation_asks_one_thing_at_a_time_and_never_duplicates(self):
         mariana = [{"name": "Mariana", "email": ""}]
         first = self.say("Quero marcar uma reunião com a Mariana", parsed("create_meeting", participants=mariana))
-        self.assertEqual(first["reply"], "Claro! Para qual dia?")
+        self.assertIn("objetivo ou contexto", first["reply"])
         self.assertIsNone(first["action"])
 
-        second = self.say("Quarta-feira", parsed("provide_details", date="2031-05-14", participants=mariana))
-        self.assertEqual(second["reply"], "Qual horário e duração você prefere?")
+        second = self.say("Alinhamento do projeto", parsed(
+            "provide_details", title="Alinhamento do projeto", description="Alinhar o andamento do projeto",
+            participants=mariana))
+        self.assertEqual(second["reply"], "Claro! Para qual dia?")
 
-        third = self.say("Às 15h, por uma hora", parsed("provide_details", time="15:00", duration_minutes=60, participants=mariana))
+        third = self.say("Quarta-feira", parsed("provide_details", date="2031-05-14", participants=mariana))
+        self.assertEqual(third["reply"], "Qual horário e duração você prefere?")
+
+        fourth = self.say("Às 15h, por uma hora", parsed("provide_details", time="15:00", duration_minutes=60, participants=mariana))
         self.assertEqual(self.last_context["draft"]["date"], "2031-05-14")  # memória do rascunho entre mensagens
         self.assertEqual([m["text"] for m in self.last_context["recent"]][-2:], ["Quarta-feira", "Qual horário e duração você prefere?"])
-        self.assertIn("e-mail de Mariana", third["reply"])
+        self.assertIn("e-mail de Mariana", fourth["reply"])
 
-        fourth = self.say("mariana@exemplo.com", parsed(
+        fifth = self.say("mariana@exemplo.com", parsed(
             "provide_details", participants=[{"name": "Mariana", "email": "mariana@exemplo.com"}], participants_changed=True))
-        self.assertEqual(fourth["action"], "record_confirmation_required")
-        self.assertEqual(fourth["record"]["participants"], ["mariana@exemplo.com"])
-        self.assertEqual(fourth["record"]["title"], "Reunião com Mariana")
-        self.assertEqual(fourth["record"]["starts_at"], "2031-05-14T15:00:00-03:00")
-        self.assertIn("nenhum conflito", fourth["reply"])
-        draft_id = fourth["record"]["id"]
+        self.assertEqual(fifth["action"], "record_confirmation_required")
+        self.assertEqual(fifth["record"]["participants"], ["mariana@exemplo.com"])
+        self.assertEqual(fifth["record"]["title"], "Alinhamento do projeto")
+        self.assertEqual(fifth["record"]["description"], "Alinhar o andamento do projeto")
+        self.assertEqual(fifth["record"]["starts_at"], "2031-05-14T15:00:00-03:00")
+        self.assertIn("nenhum conflito", fifth["reply"])
+        draft_id = fifth["record"]["id"]
 
         corrected = self.say("na verdade às 16h", parsed("provide_details", time="16:00"))
         self.assertEqual(corrected["record"]["id"], draft_id)
@@ -94,7 +100,7 @@ class ChatEngineTests(unittest.TestCase):
 
         moved = self.say("muda pra 17h", parsed("provide_details", time="17:00"))
         self.assertEqual(moved["action"], "record_updated")
-        events = [e for e in self.client.get("/api/events").json()["events"] if e["title"] == "Reunião com Mariana"]
+        events = [e for e in self.client.get("/api/events").json()["events"] if e["title"] == "Alinhamento do projeto"]
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]["starts_at"], "2031-05-14T17:00:00-03:00")
         self.assertEqual(events[0]["participant_candidates"][0]["email"], "mariana@exemplo.com")
@@ -136,7 +142,8 @@ class ChatEngineTests(unittest.TestCase):
     def test_active_draft_keeps_details_when_interpreter_misclassifies_as_agenda(self):
         first = self.say(
             "Quero criar uma reunião com Pedro",
-            parsed("create_meeting", title="Code review", participants=[{"name": "Pedro", "email": ""}]),
+            parsed("create_meeting", title="Code review", description="Revisar as alterações do código",
+                   participants=[{"name": "Pedro", "email": ""}]),
         )
         self.assertIn("Para qual dia", first["reply"])
 

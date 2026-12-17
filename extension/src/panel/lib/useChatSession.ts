@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { useRefresh } from "./queries";
-import type { ApprovalItem, ChatEventRef, ChatResponse, Meeting, Task } from "./types";
+import type { ApprovalItem, ChatEventRef, ChatResponse, ChatSessionSummary, Meeting, Task } from "./types";
 
 export type DraftState = "open" | "added" | "dismissed" | "superseded";
 export type CancelState = "open" | "done" | "dismissed";
@@ -81,9 +81,17 @@ function supersede(messages: ChatMessage[]): ChatMessage[] {
 export function useChatSession(scope: string) {
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [sessionId, setSessionId] = useState<string | null>(null);
+    const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
     const [restoring, setRestoring] = useState(true);
     const refresh = useRefresh();
     const sessionRef = useRef<string | null>(null);
+
+    useEffect(() => {
+        if (scope === "loading") return;
+        void api.chatSessions()
+            .then(setSessions)
+            .catch(() => setSessions([]));
+    }, [scope, sessionId]);
 
     useEffect(() => {
         let active = true;
@@ -167,6 +175,36 @@ export function useChatSession(scope: string) {
         setSessionId(null);
         setMessages([]);
         await storage.set(null);
+        await api.chatSessions().then(setSessions).catch(() => undefined);
+    }
+
+    async function load(id: string) {
+        setRestoring(true);
+        try {
+            const history = await api.chatHistory(id);
+            sessionRef.current = history.session_id;
+            setSessionId(history.session_id);
+            await storage.set(history.session_id);
+            const restored = history.messages
+                .filter((item) => item.payload?.action !== "note" || item.text)
+                .map((item) => toMessage(item.role, item.text, item.payload));
+            const last = restored.length - 1;
+            setMessages(
+                supersede(restored).map((message, index) =>
+                    index === last
+                        ? message
+                        : {
+                              ...message,
+                              draftState: message.draft ? "superseded" : undefined,
+                              cancelState: message.cancel ? "dismissed" : undefined,
+                          },
+                ),
+            );
+        } catch {
+            setMessages([]);
+        } finally {
+            setRestoring(false);
+        }
     }
 
     const setDraftState = (id: string, draftState: DraftState) =>
@@ -178,10 +216,12 @@ export function useChatSession(scope: string) {
     return {
         messages,
         sessionId,
+        sessions,
         restoring,
         send,
         note,
         reset,
+        load,
         thinking: chat.isPending,
         setDraftState,
         setCancelState,

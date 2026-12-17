@@ -3,7 +3,6 @@ import {
     CalendarPlusIcon,
     CheckIcon,
     FlagIcon,
-    PlusIcon,
     SparkleIcon,
     TrashIcon,
     UsersIcon,
@@ -215,7 +214,6 @@ export function ConversationView({
     onDraftState,
     onCancelState,
     onNote,
-    onReset,
     onSuggestion,
     onReview,
 }: {
@@ -225,7 +223,6 @@ export function ConversationView({
     onDraftState: (id: string, state: DraftState) => void;
     onCancelState: (id: string, state: CancelState) => void;
     onNote: (text: string) => Promise<void>;
-    onReset: () => void;
     onSuggestion: (text: string) => void;
     onReview: () => void;
 }) {
@@ -273,11 +270,6 @@ export function ConversationView({
 
     return (
         <div className="space-y-4 px-4 py-4">
-            <div className="-mt-1 flex justify-end">
-                <Button variant="ghost" className="h-7 px-2 text-[12px]" onClick={onReset} disabled={thinking}>
-                    <PlusIcon size={13} weight="bold" /> Nova conversa
-                </Button>
-            </div>
             {messages.map((message) => (
                 <motion.div
                     key={message.id}

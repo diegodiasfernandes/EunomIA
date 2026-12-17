@@ -1,8 +1,6 @@
 import { defineManifest } from "@crxjs/vite-plugin";
 import { loadEnv } from "vite";
 
-const CALENDAR_MATCH = "https://calendar.google.com/*";
-
 export default defineManifest(({ mode }) => {
     const env = loadEnv(mode, process.cwd(), "VITE_");
     const apiOrigin = new URL(env.VITE_API_URL || "http://localhost:8000").origin;
@@ -34,19 +32,5 @@ export default defineManifest(({ mode }) => {
                 description: "Abrir a EunomIA no painel lateral",
             },
         },
-        // O botão flutuante continua como atalho opcional dentro do Google Agenda.
-        content_scripts: [
-            {
-                matches: [CALENDAR_MATCH],
-                js: ["src/content/main.ts"],
-                run_at: "document_idle",
-            },
-        ],
-        web_accessible_resources: [
-            {
-                resources: ["src/panel/index.html"],
-                matches: [CALENDAR_MATCH],
-            },
-        ],
     };
 });

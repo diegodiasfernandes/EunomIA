@@ -997,6 +997,41 @@ def create_pending_task(request: TaskConfirmationRequest):
     return {"task": task}
 
 
+@app.get("/api/chat/sessions")
+@account_operation
+def chat_sessions():
+    with connect() as connection:
+        scope = connection_token(connection)
+        rows = connection.execute(
+            """
+            SELECT s.id, s.summary, s.updated_at,
+                   COALESCE(
+                       (SELECT m.text FROM chat_messages m
+                        WHERE m.session_id=s.id AND m.role='user'
+                        ORDER BY m.id LIMIT 1),
+                       ''
+                   ) AS first_message
+            FROM chat_sessions s
+            WHERE s.scope=? AND EXISTS (
+                SELECT 1 FROM chat_messages m WHERE m.session_id=s.id
+            )
+            ORDER BY s.updated_at DESC
+            LIMIT 30
+            """,
+            (scope,),
+        ).fetchall()
+    return {
+        "sessions": [
+            {
+                "id": row["id"],
+                "title": (row["summary"] or row["first_message"] or "Conversa").strip()[:80],
+                "updated_at": row["updated_at"],
+            }
+            for row in rows
+        ]
+    }
+
+
 @app.post("/api/chat")
 @account_operation
 def chat(request: ChatRequest):

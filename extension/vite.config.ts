@@ -10,7 +10,7 @@ export default defineConfig({
         // Loaded from the unpacked extension on disk, not over the network.
         chunkSizeWarningLimit: 800,
         rolldownOptions: {
-            // The panel is only referenced from web_accessible_resources, so CRXJS needs it as an explicit input.
+            // The side-panel document is a separate extension page and needs an explicit input.
             input: { panel: "src/panel/index.html" },
         },
     },
