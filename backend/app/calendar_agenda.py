@@ -10,8 +10,14 @@ from .google_integration import google_account_entries, google_credentials
 from .mail_scan import scan_timezone
 
 CALENDAR_LIST_SCOPE = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
-# Mesmo fuso do restante do backend (USER_TIMEZONE); antes era fixo e podia divergir do chat.
-TZ = scan_timezone()
+
+
+def __getattr__(name):
+    # Mesmo fuso do restante do backend (USER_TIMEZONE), lido a cada consulta como em scan_timezone();
+    # fixá-lo na importação fazia a agenda divergir do chat e da varredura quando o fuso mudava.
+    if name == "TZ":
+        return scan_timezone()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class AgendaAuthorizationError(ValueError):
@@ -39,6 +45,7 @@ def _pages(resource, **params):
 
 
 def list_agenda(start_day: date | None = None) -> dict:
+    TZ = scan_timezone()
     today = datetime.now(TZ).date()
     start_day = max(start_day or today, today)
     end_day = start_day + timedelta(days=90)
@@ -205,6 +212,7 @@ def classify_busy_event(event: dict, calendar: dict) -> tuple[str, str] | None:
 def _event_bounds(event: dict) -> tuple[str, str]:
     start, end = event.get("start", {}), event.get("end", {})
     if "date" in start:
+        TZ = scan_timezone()
         return (datetime.combine(date.fromisoformat(start["date"]), time.min, TZ).isoformat(),
                 datetime.combine(date.fromisoformat(end["date"]), time.min, TZ).isoformat())
     return start.get("dateTime"), end.get("dateTime")
